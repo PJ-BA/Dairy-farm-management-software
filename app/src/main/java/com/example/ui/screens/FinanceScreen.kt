@@ -77,6 +77,7 @@ import com.example.ui.components.KpiMetricCard
 import com.example.ui.state.FarmAnalytics
 import com.example.ui.state.FinancePeriod
 import com.example.ui.theme.LossCrimson
+import com.example.QuickFarmAction
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.viewmodel.DairyDashboardData
 import java.util.Locale
@@ -85,8 +86,8 @@ import kotlin.math.abs
 @Composable
 fun FinanceScreen(
     data: DairyDashboardData,
-    openAddTxTrigger: Int = 0,
-    openAddTxType: String = "Income",
+    pendingQuickAction: QuickFarmAction? = null,
+    onConsumeQuickAction: () -> Unit = {},
     onSaveTransaction: (FarmTransaction) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onOpenReports: () -> Unit,
@@ -107,9 +108,17 @@ fun FinanceScreen(
         showTxSheet = true
     }
 
-    LaunchedEffect(openAddTxTrigger) {
-        if (openAddTxTrigger > 0) {
-            openNewTx(openAddTxType)
+    LaunchedEffect(pendingQuickAction) {
+        when (pendingQuickAction) {
+            QuickFarmAction.LOG_INCOME -> {
+                openNewTx("Income")
+                onConsumeQuickAction()
+            }
+            QuickFarmAction.LOG_EXPENSE -> {
+                openNewTx("Expense")
+                onConsumeQuickAction()
+            }
+            else -> Unit
         }
     }
 

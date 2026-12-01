@@ -27,12 +27,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
@@ -61,11 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.auth.GoogleAuthHelper
 import com.example.data.model.FarmConstants
@@ -83,16 +91,23 @@ fun SettingsScreen(
     activeProfile: StaffProfile,
     userEmail: String,
     userName: String,
+    isJoinedFarm: Boolean,
+    isSaving: Boolean,
     onSwitchProfile: () -> Unit,
     onSaveStaffProfile: (StaffProfile) -> Unit,
     onSaveProfile: (UserProfile) -> Unit,
     onOpenReports: () -> Unit,
+    onJoinFarmByCode: (String) -> Unit,
+    onLeaveJoinedFarm: () -> Unit,
+    onRegenerateFarmCode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
     val activeRole = activeProfile.farmRole
+    val isFarmOwnerSettingsAllowed = activeRole.canManageFarmSettings && !isJoinedFarm
 
     val profile = data.profile ?: UserProfile(
         displayName = userName,
@@ -107,6 +122,7 @@ fun SettingsScreen(
     var lowStockAlerts by remember(profile.lowStockAlertsEnabled) { mutableStateOf(profile.lowStockAlertsEnabled) }
     var dropAlerts by remember(profile.productionDropAlertsEnabled) { mutableStateOf(profile.productionDropAlertsEnabled) }
     var editingStaffProfile by remember { mutableStateOf<StaffProfile?>(null) }
+    var showJoinDialog by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -128,7 +144,7 @@ fun SettingsScreen(
         ) {
             item {
                 Text(
-                    text = if (activeRole.canManageFarmSettings) "Settings & Staff Profiles" else "Staff Profile & Account",
+                    text = if (isFarmOwnerSettingsAllowed) "Settings & Staff Profiles" else "Staff Profile & Multi-Device Sync",
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
@@ -205,8 +221,170 @@ fun SettingsScreen(
                 }
             }
 
+            // 1B. Multi-Device Sync & Farm Join Code
+            item {
+                SettingsCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudSync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Multi-Device Sync & Farm Join ID",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (isJoinedFarm) {
+                                    "Connected to ${profile.farmName}. Updates queue offline and sync automatically when online."
+                                } else {
+                                    "Share your Farm Join ID with staff devices so everyone syncs the same dairy ledger."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (!isJoinedFarm && activeRole.canManageFarmSettings) {
+                        val codeText = profile.farmJoinCode.ifBlank { "Generating..." }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "ADMIN FARM JOIN ID",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = codeText,
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            letterSpacing = 3.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.testTag("settings_farm_join_code")
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    IconButton(
+                                        onClick = {
+                                            if (profile.farmJoinCode.isNotBlank()) {
+                                                clipboard.setText(AnnotatedString(profile.farmJoinCode))
+                                                Toast.makeText(
+                                                    context,
+                                                    "Farm ID ${profile.farmJoinCode} copied",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        enabled = profile.farmJoinCode.isNotBlank()
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Farm ID")
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (profile.farmJoinCode.isNotBlank()) {
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(
+                                                        Intent.EXTRA_TEXT,
+                                                        "Join ${profile.farmName} on DairyLedger using Admin Farm ID: ${profile.farmJoinCode}"
+                                                    )
+                                                }
+                                                context.startActivity(
+                                                    Intent.createChooser(shareIntent, "Share Farm Join ID")
+                                                )
+                                            }
+                                        },
+                                        enabled = profile.farmJoinCode.isNotBlank()
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = "Share Farm ID")
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onRegenerateFarmCode,
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("regenerate_farm_code_button")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("New ID")
+                            }
+                            FilledTonalButton(
+                                onClick = { showJoinDialog = true },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_join_farm_button")
+                            ) {
+                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Join Farm")
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { showJoinDialog = true },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_join_farm_button")
+                            ) {
+                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isJoinedFarm) "Change Farm ID" else "Join with Farm ID")
+                            }
+                            if (isJoinedFarm) {
+                                OutlinedButton(
+                                    onClick = onLeaveJoinedFarm,
+                                    enabled = !isSaving,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_leave_farm_button")
+                                ) {
+                                    Text("Use Own Farm")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 2. Admin-Only Staff Role Names & PIN Management
-            if (activeRole.canManageFarmSettings) {
+            if (isFarmOwnerSettingsAllowed) {
                 item {
                     val staffList = data.staffProfiles.ifEmpty { defaultDisplayProfiles() }
                     SettingsCard {
@@ -455,6 +633,17 @@ fun SettingsScreen(
             onSave = { updated ->
                 onSaveStaffProfile(updated)
                 editingStaffProfile = null
+            }
+        )
+    }
+
+    if (showJoinDialog) {
+        JoinFarmCodeDialog(
+            isSubmitting = isSaving,
+            onDismiss = { showJoinDialog = false },
+            onJoin = { code ->
+                showJoinDialog = false
+                onJoinFarmByCode(code)
             }
         )
     }

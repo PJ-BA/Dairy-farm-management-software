@@ -77,6 +77,7 @@ import com.example.data.model.Cattle
 import com.example.data.model.FarmConstants
 import com.example.data.model.MilkRecord
 import com.example.ui.components.ConfirmDeleteDialog
+import com.example.QuickFarmAction
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmptyFarmState
 import com.example.ui.components.KpiMetricCard
@@ -93,8 +94,8 @@ import java.util.Locale
 fun MilkScreen(
     data: DairyDashboardData,
     initialSubTab: Int = 0,
-    openAddMilkTrigger: Int = 0,
-    openAddCattleTrigger: Int = 0,
+    pendingQuickAction: QuickFarmAction? = null,
+    onConsumeQuickAction: () -> Unit = {},
     onSaveCattle: (Cattle) -> Unit,
     onDeleteCattle: (String) -> Unit,
     onSaveMilkRecord: (MilkRecord) -> Unit,
@@ -113,6 +114,7 @@ fun MilkScreen(
     var showNoCattlePrompt by remember { mutableStateOf(false) }
 
     val openLogMilkFlow: () -> Unit = {
+        showCattleSheet = false
         if (data.cattle.isEmpty()) {
             showNoCattlePrompt = true
         } else {
@@ -122,20 +124,25 @@ fun MilkScreen(
     }
 
     val openAddCattleFlow: () -> Unit = {
+        showMilkSheet = false
+        showNoCattlePrompt = false
         editingCattle = null
         showCattleSheet = true
     }
 
-    LaunchedEffect(openAddMilkTrigger) {
-        if (openAddMilkTrigger > 0) {
-            selectedSubTab = 0
-            openLogMilkFlow()
-        }
-    }
-    LaunchedEffect(openAddCattleTrigger) {
-        if (openAddCattleTrigger > 0) {
-            selectedSubTab = 1
-            openAddCattleFlow()
+    LaunchedEffect(pendingQuickAction) {
+        when (pendingQuickAction) {
+            QuickFarmAction.LOG_MILK -> {
+                selectedSubTab = 0
+                openLogMilkFlow()
+                onConsumeQuickAction()
+            }
+            QuickFarmAction.ADD_CATTLE -> {
+                selectedSubTab = 1
+                openAddCattleFlow()
+                onConsumeQuickAction()
+            }
+            else -> Unit
         }
     }
 

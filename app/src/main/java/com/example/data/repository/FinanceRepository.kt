@@ -51,18 +51,22 @@ class FinanceRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
             }
     }
 
-    suspend fun addTransaction(tx: FarmTransaction): Result<String> = runCatching {
+    suspend fun addTransaction(
+        tx: FarmTransaction,
+        farmOwnerId: String = requireUserId()
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("transactions").document()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("transactions").document()
         val payload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "date" to tx.date,
             "type" to tx.type,
             "category" to tx.category.trim().take(60),
@@ -85,10 +89,14 @@ class FinanceRepository(
         }
     }
 
-    suspend fun updateTransaction(tx: FarmTransaction): Result<Unit> = runCatching {
+    suspend fun updateTransaction(
+        tx: FarmTransaction,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
         require(tx.id.isNotBlank()) { "Transaction ID must not be blank for update" }
-        val docRef = db.collection("users").document(uid).collection("transactions").document(tx.id)
+        val docRef = db.collection("users").document(targetOwnerId).collection("transactions").document(tx.id)
         val updates = mapOf(
             "date" to tx.date,
             "type" to tx.type,
@@ -110,9 +118,13 @@ class FinanceRepository(
         }
     }
 
-    suspend fun deleteTransaction(txId: String): Result<Unit> = runCatching {
+    suspend fun deleteTransaction(
+        txId: String,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("transactions").document(txId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("transactions").document(txId)
         try {
             docRef.delete().await()
         } catch (e: CancellationException) {

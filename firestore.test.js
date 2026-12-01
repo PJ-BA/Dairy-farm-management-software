@@ -267,3 +267,66 @@ test("StaffProfile enforces valid role enum and owner isolation", async () => {
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("staffProfiles").get());
 });
 
+test("FarmCode join enables authorized multi-device sync while blocking strangers", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID)));
+
+  // Alice registers a Farm Join Code
+  await assertSucceeds(
+    aliceDb.collection("farmCodes").doc("K7M9P2").set({
+      ownerId: ALICE_UID,
+      farmName: "Green Valley Dairy",
+      joinCode: "K7M9P2",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Listing all farmCodes is denied
+  await assertFails(bobDb.collection("farmCodes").get());
+
+  // Stranger cannot join with a bogus code
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("members").doc("charlie_789").set({
+      userId: ALICE_UID,
+      memberUid: "charlie_789",
+      displayName: "Charlie",
+      email: "charlie@farm.com",
+      joinCodeUsed: "BADCODE",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Bob looks up the valid join code and joins Alice's farm
+  await assertSucceeds(bobDb.collection("farmCodes").doc("K7M9P2").get());
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).set({
+      userId: ALICE_UID,
+      memberUid: BOB_UID,
+      displayName: "Bob Handler",
+      email: "bob@farm.com",
+      joinCodeUsed: "K7M9P2",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Bob can now read Alice's profile/staffProfiles and create cattle in Alice's farm
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("cattle").doc("cow_shared_1").set(validCattle(ALICE_UID))
+  );
+
+  // Bob still CANNOT overwrite Alice's UserProfile settings
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({ farmName: "Hacked", updatedAt: serverTimestamp() })
+  );
+
+  // Charlie (not a member) cannot read or write Alice's cattle
+  await assertFails(charlieDb.collection("users").doc(ALICE_UID).collection("cattle").get());
+});
+

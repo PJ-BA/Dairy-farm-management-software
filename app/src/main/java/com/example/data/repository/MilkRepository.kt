@@ -49,18 +49,22 @@ class MilkRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
             }
     }
 
-    suspend fun addCattle(cattle: Cattle): Result<String> = runCatching {
+    suspend fun addCattle(
+        cattle: Cattle,
+        farmOwnerId: String = requireUserId()
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("cattle").document()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("cattle").document()
         val payload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "tagNumber" to cattle.tagNumber.trim().take(40),
             "name" to cattle.name.trim().take(80),
             "species" to cattle.species,
@@ -82,10 +86,14 @@ class MilkRepository(
         }
     }
 
-    suspend fun updateCattle(cattle: Cattle): Result<Unit> = runCatching {
+    suspend fun updateCattle(
+        cattle: Cattle,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
         require(cattle.id.isNotBlank()) { "Cattle ID must not be blank for update" }
-        val docRef = db.collection("users").document(uid).collection("cattle").document(cattle.id)
+        val docRef = db.collection("users").document(targetOwnerId).collection("cattle").document(cattle.id)
         val updates = mapOf(
             "tagNumber" to cattle.tagNumber.trim().take(40),
             "name" to cattle.name.trim().take(80),
@@ -106,9 +114,13 @@ class MilkRepository(
         }
     }
 
-    suspend fun deleteCattle(cattleId: String): Result<Unit> = runCatching {
+    suspend fun deleteCattle(
+        cattleId: String,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("cattle").document(cattleId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("cattle").document(cattleId)
         try {
             docRef.delete().await()
         } catch (e: CancellationException) {
@@ -136,21 +148,25 @@ class MilkRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
             }
     }
 
-    suspend fun addMilkRecord(record: MilkRecord): Result<String> = runCatching {
+    suspend fun addMilkRecord(
+        record: MilkRecord,
+        farmOwnerId: String = requireUserId()
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("milkRecords").document()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("milkRecords").document()
         val morning = record.morningLitres.coerceIn(0.0, 500.0)
         val evening = record.eveningLitres.coerceIn(0.0, 500.0)
         val total = (morning + evening).coerceIn(0.0, 1000.0)
         val payload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "cattleId" to record.cattleId,
             "cattleTag" to record.cattleTag.trim().take(40),
             "cattleName" to record.cattleName.trim().take(80),
@@ -173,10 +189,14 @@ class MilkRepository(
         }
     }
 
-    suspend fun updateMilkRecord(record: MilkRecord): Result<Unit> = runCatching {
+    suspend fun updateMilkRecord(
+        record: MilkRecord,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
         require(record.id.isNotBlank()) { "MilkRecord ID must not be blank for update" }
-        val docRef = db.collection("users").document(uid).collection("milkRecords").document(record.id)
+        val docRef = db.collection("users").document(targetOwnerId).collection("milkRecords").document(record.id)
         val morning = record.morningLitres.coerceIn(0.0, 500.0)
         val evening = record.eveningLitres.coerceIn(0.0, 500.0)
         val total = (morning + evening).coerceIn(0.0, 1000.0)
@@ -201,9 +221,13 @@ class MilkRepository(
         }
     }
 
-    suspend fun deleteMilkRecord(recordId: String): Result<Unit> = runCatching {
+    suspend fun deleteMilkRecord(
+        recordId: String,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("milkRecords").document(recordId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("milkRecords").document(recordId)
         try {
             docRef.delete().await()
         } catch (e: CancellationException) {

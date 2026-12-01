@@ -16,8 +16,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isFarmMember(ownerId) {
+      return isOwner(ownerId) ||
+             (isSignedIn() &&
+              exists(/databases/$(database)/documents/users/$(ownerId)/members/$(request.auth.uid)));
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeId(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
     }
 
     function incoming() {
@@ -46,6 +56,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              data.email is string && data.email.size() <= 150 &&
              data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 100 &&
+             (!('farmJoinCode' in data) || isValidCodeId(data.farmJoinCode)) &&
              data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 6 &&
              data.defaultMilkPrice is number && data.defaultMilkPrice >= 0 && data.defaultMilkPrice <= 10000 &&
              data.feedingRemindersEnabled is bool &&
@@ -132,9 +143,49 @@ service cloud.firestore {
              data.pinCode is string && data.pinCode.size() <= 12;
     }
 
+    function isValidFarmCode(data, joinCode) {
+      return data.ownerId is string && isValidId(data.ownerId) &&
+             data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 100 &&
+             data.joinCode is string && data.joinCode == joinCode && isValidCodeId(joinCode);
+    }
+
+    function isValidFarmMember(data, userId, memberId) {
+      return data.userId is string && data.userId == userId &&
+             data.memberUid is string && data.memberUid == memberId && isValidId(memberId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 150 &&
+             data.joinCodeUsed is string && isValidCodeId(data.joinCodeUsed);
+    }
+
     // --- COLLECTION RULES ---
+    match /farmCodes/{joinCode} {
+      allow get: if isSignedIn() && isValidCodeId(joinCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidCodeId(joinCode) &&
+                       incoming().keys().hasAll(['ownerId', 'farmName', 'joinCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'farmName', 'joinCode', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isValidFarmCode(incoming(), joinCode) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidCodeId(joinCode) &&
+                       existing().ownerId == request.auth.uid &&
+                       isValidFarmCode(incoming(), joinCode) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().joinCode == existing().joinCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['farmName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
+      allow get: if isFarmMember(userId) && isValidId(userId);
       allow list: if false;
 
       allow create: if isOwner(userId) &&
@@ -145,7 +196,7 @@ service cloud.firestore {
                          'productionDropAlertsEnabled', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'email', 'farmName', 'currencySymbol',
+                         'userId', 'displayName', 'email', 'farmName', 'farmJoinCode', 'currencySymbol',
                          'defaultMilkPrice', 'feedingRemindersEnabled', 'lowStockAlertsEnabled',
                          'productionDropAlertsEnabled', 'createdAt', 'updatedAt'
                        ]) &&
@@ -160,17 +211,56 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'email', 'farmName', 'currencySymbol',
+                         'displayName', 'email', 'farmName', 'farmJoinCode', 'currencySymbol',
                          'defaultMilkPrice', 'feedingRemindersEnabled', 'lowStockAlertsEnabled',
                          'productionDropAlertsEnabled', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
+      // Authorized Multi-Device Farm Members
+      match /members/{memberId} {
+        allow get: if (isOwner(userId) || (isSignedIn() && request.auth.uid == memberId)) && isValidId(memberId);
+        allow list: if isOwner(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(memberId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'memberUid', 'displayName', 'email', 'joinCodeUsed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'memberUid', 'displayName', 'email', 'joinCodeUsed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFarmMember(incoming(), userId, memberId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (isOwner(userId) ||
+                          (request.auth.uid == memberId &&
+                           exists(/databases/$(database)/documents/farmCodes/$(incoming().joinCodeUsed)) &&
+                           get(/databases/$(database)/documents/farmCodes/$(incoming().joinCodeUsed)).data.ownerId == userId));
+
+        allow update: if isSignedIn() &&
+                         isValidId(memberId) &&
+                         isValidFarmMember(incoming(), userId, memberId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().memberUid == existing().memberUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'email', 'joinCodeUsed', 'updatedAt'
+                         ]) &&
+                         (isOwner(userId) ||
+                          (request.auth.uid == memberId &&
+                           exists(/databases/$(database)/documents/farmCodes/$(incoming().joinCodeUsed)) &&
+                           get(/databases/$(database)/documents/farmCodes/$(incoming().joinCodeUsed)).data.ownerId == userId));
+
+        allow delete: if isOwner(userId) || (isSignedIn() && request.auth.uid == memberId);
+      }
+
       // Role-Based Staff Profiles
       match /staffProfiles/{profileId} {
-        allow get: if isOwner(userId) && isValidId(profileId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(profileId);
+        allow list: if isFarmMember(userId);
 
         allow create: if isOwner(userId) &&
                          isValidId(profileId) &&
@@ -199,10 +289,10 @@ service cloud.firestore {
 
       // Cattle
       match /cattle/{cattleId} {
-        allow get: if isOwner(userId) && isValidId(cattleId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(cattleId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(cattleId) &&
                          incoming().keys().hasAll([
                            'userId', 'tagNumber', 'name', 'species', 'breed',
@@ -216,7 +306,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(cattleId) &&
                          isValidCattle(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -227,15 +317,15 @@ service cloud.firestore {
                            'registrationDate', 'isActive', 'notes', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(cattleId);
+        allow delete: if isFarmMember(userId) && isValidId(cattleId);
       }
 
       // Milk Production Records
       match /milkRecords/{recordId} {
-        allow get: if isOwner(userId) && isValidId(recordId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(recordId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(recordId) &&
                          incoming().keys().hasAll([
                            'userId', 'cattleId', 'cattleTag', 'cattleName', 'date',
@@ -252,7 +342,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) &&
                          exists(/databases/$(database)/documents/users/$(userId)/cattle/$(incoming().cattleId));
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(recordId) &&
                          isValidMilkRecord(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -263,15 +353,15 @@ service cloud.firestore {
                            'morningLitres', 'eveningLitres', 'totalLitres', 'notes', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(recordId);
+        allow delete: if isFarmMember(userId) && isValidId(recordId);
       }
 
       // Feed Inventory Items
       match /feedItems/{feedId} {
-        allow get: if isOwner(userId) && isValidId(feedId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(feedId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(feedId) &&
                          incoming().keys().hasAll([
                            'userId', 'name', 'category', 'quantity', 'unit',
@@ -285,7 +375,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(feedId) &&
                          isValidFeedItem(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -296,15 +386,15 @@ service cloud.firestore {
                            'costPerUnit', 'minStockLevel', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(feedId);
+        allow delete: if isFarmMember(userId) && isValidId(feedId);
       }
 
       // Feeding Schedules
       match /feedingSchedules/{scheduleId} {
-        allow get: if isOwner(userId) && isValidId(scheduleId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(scheduleId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(scheduleId) &&
                          incoming().keys().hasAll([
                            'userId', 'title', 'targetGroup', 'feedId', 'feedName',
@@ -321,7 +411,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) &&
                          exists(/databases/$(database)/documents/users/$(userId)/feedItems/$(incoming().feedId));
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(scheduleId) &&
                          isValidFeedingSchedule(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -332,15 +422,15 @@ service cloud.firestore {
                            'unit', 'feedingTime', 'isActive', 'lastCompletedDate', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(scheduleId);
+        allow delete: if isFarmMember(userId) && isValidId(scheduleId);
       }
 
       // Feeding Activity Records
       match /feedingRecords/{feedingRecordId} {
-        allow get: if isOwner(userId) && isValidId(feedingRecordId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(feedingRecordId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(feedingRecordId) &&
                          incoming().keys().hasAll([
                            'userId', 'scheduleId', 'scheduleTitle', 'feedId', 'feedName',
@@ -357,7 +447,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) &&
                          exists(/databases/$(database)/documents/users/$(userId)/feedItems/$(incoming().feedId));
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(feedingRecordId) &&
                          isValidFeedingRecord(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -368,15 +458,15 @@ service cloud.firestore {
                            'quantityConsumed', 'unit', 'date', 'time', 'status', 'notes', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(feedingRecordId);
+        allow delete: if isFarmMember(userId) && isValidId(feedingRecordId);
       }
 
       // Financial Transactions
       match /transactions/{transactionId} {
-        allow get: if isOwner(userId) && isValidId(transactionId);
-        allow list: if isOwner(userId);
+        allow get: if isFarmMember(userId) && isValidId(transactionId);
+        allow list: if isFarmMember(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isFarmMember(userId) &&
                          isValidId(transactionId) &&
                          incoming().keys().hasAll([
                            'userId', 'date', 'type', 'category', 'description',
@@ -392,7 +482,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
 
-        allow update: if isOwner(userId) &&
+        allow update: if isFarmMember(userId) &&
                          isValidId(transactionId) &&
                          isValidTransaction(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -403,7 +493,7 @@ service cloud.firestore {
                            'quantityLitres', 'pricePerLitre', 'paymentMethod', 'updatedAt'
                          ]);
 
-        allow delete: if isOwner(userId) && isValidId(transactionId);
+        allow delete: if isFarmMember(userId) && isValidId(transactionId);
       }
     }
   }

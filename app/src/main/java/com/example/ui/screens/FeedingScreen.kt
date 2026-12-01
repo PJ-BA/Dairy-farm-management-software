@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.QuickFarmAction
 import com.example.data.model.FarmConstants
 import com.example.data.model.FeedItem
 import com.example.data.model.FeedingRecord
@@ -98,8 +99,8 @@ import java.util.Locale
 fun FeedingScreen(
     data: DairyDashboardData,
     initialSubTab: Int = 0,
-    openAddScheduleTrigger: Int = 0,
-    openAddFeedTrigger: Int = 0,
+    pendingQuickAction: QuickFarmAction? = null,
+    onConsumeQuickAction: () -> Unit = {},
     onSaveFeedItem: (FeedItem) -> Unit,
     onRestockFeedItem: (FeedItem, Double, Boolean, Double, String, String) -> Unit,
     onDeleteFeedItem: (String) -> Unit,
@@ -132,25 +133,32 @@ fun FeedingScreen(
     val currency = data.profile?.currencySymbol ?: "₹"
 
     val openAddReminderFlow: () -> Unit = {
+        showFeedSheet = false
+        showManualLogDialog = false
         editingSchedule = null
         showScheduleSheet = true
     }
 
     val openAddFeedFlow: () -> Unit = {
+        showScheduleSheet = false
+        showManualLogDialog = false
         editingFeed = null
         showFeedSheet = true
     }
 
-    LaunchedEffect(openAddScheduleTrigger) {
-        if (openAddScheduleTrigger > 0) {
-            selectedSubTab = 0
-            openAddReminderFlow()
-        }
-    }
-    LaunchedEffect(openAddFeedTrigger) {
-        if (openAddFeedTrigger > 0) {
-            selectedSubTab = 1
-            openAddFeedFlow()
+    LaunchedEffect(pendingQuickAction) {
+        when (pendingQuickAction) {
+            QuickFarmAction.ADD_REMINDER -> {
+                selectedSubTab = 0
+                openAddReminderFlow()
+                onConsumeQuickAction()
+            }
+            QuickFarmAction.ADD_FEED -> {
+                selectedSubTab = 1
+                openAddFeedFlow()
+                onConsumeQuickAction()
+            }
+            else -> Unit
         }
     }
 

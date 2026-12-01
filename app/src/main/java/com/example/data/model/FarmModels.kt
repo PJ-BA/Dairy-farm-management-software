@@ -13,6 +13,7 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val farmName: String = "My Dairy Farm",
+    val farmJoinCode: String = "",
     val currencySymbol: String = "₹",
     val defaultMilkPrice: Double = 60.0,
     val feedingRemindersEnabled: Boolean = true,

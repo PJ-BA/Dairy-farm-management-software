@@ -21,6 +21,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+data class JoinedFarmInfo(
+    val ownerId: String,
+    val farmName: String,
+    val joinCode: String
+)
+
 class FarmProfileRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -31,12 +37,24 @@ class FarmProfileRepository(
         )
     )
 
+    private val random = java.security.SecureRandom()
+    private val validCodeRegex = Regex("^[A-Z0-9\\-]{4,16}$")
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     private fun staffCollection(userId: String) =
         db.collection("users").document(userId).collection("staffProfiles")
+
+    private fun generateRandomCode(length: Int = 6): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        return buildString(length) {
+            repeat(length) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
+    }
 
     fun observeProfile(userId: String): Flow<UserProfile?> {
         val docRef = db.collection("users").document(userId)
@@ -56,7 +74,7 @@ class FarmProfileRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.GET, docRef.path, auth)
                 }
                 throw error
@@ -76,7 +94,7 @@ class FarmProfileRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
@@ -114,6 +132,207 @@ class FarmProfileRepository(
             handleFirestoreError(e, OperationType.WRITE, docRef.path, auth)
             throw e
         }
+    }
+
+    suspend fun ensureFarmJoinCode(defaultFarmName: String): Result<String> = runCatching {
+        val uid = requireUserId()
+        val userRef = db.collection("users").document(uid)
+        try {
+            val userSnap = userRef.get().await()
+            if (!userSnap.exists()) {
+                throw IllegalStateException("Farm profile is still initializing.")
+            }
+            val farmName = userSnap.getString("farmName")
+                ?.takeIf { it.isNotBlank() }
+                ?: defaultFarmName.ifBlank { "My Dairy Farm" }.take(100)
+
+            val existingCode = userSnap.getString("farmJoinCode")?.trim()?.uppercase().orEmpty()
+            if (existingCode.matches(validCodeRegex)) {
+                val codeRef = db.collection("farmCodes").document(existingCode)
+                val codeSnap = codeRef.get().await()
+                if (!codeSnap.exists()) {
+                    codeRef.set(
+                        mapOf(
+                            "ownerId" to uid,
+                            "farmName" to farmName,
+                            "joinCode" to existingCode,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return@runCatching existingCode
+            }
+
+            val newCode = allocateUniqueFarmCode()
+            val codeRef = db.collection("farmCodes").document(newCode)
+            val batch = db.batch()
+            batch.set(
+                codeRef,
+                mapOf(
+                    "ownerId" to uid,
+                    "farmName" to farmName,
+                    "joinCode" to newCode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                userRef,
+                mapOf(
+                    "farmJoinCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            newCode
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, userRef.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun regenerateFarmJoinCode(defaultFarmName: String): Result<String> = runCatching {
+        val uid = requireUserId()
+        val userRef = db.collection("users").document(uid)
+        try {
+            val userSnap = userRef.get().await()
+            val farmName = userSnap.getString("farmName")
+                ?.takeIf { it.isNotBlank() }
+                ?: defaultFarmName.ifBlank { "My Dairy Farm" }.take(100)
+            val oldCode = userSnap.getString("farmJoinCode")?.trim()?.uppercase().orEmpty()
+            val newCode = allocateUniqueFarmCode()
+
+            val batch = db.batch()
+            if (oldCode.matches(validCodeRegex)) {
+                val oldCodeRef = db.collection("farmCodes").document(oldCode)
+                val oldSnap = oldCodeRef.get().await()
+                if (oldSnap.exists() && oldSnap.getString("ownerId") == uid) {
+                    batch.delete(oldCodeRef)
+                }
+            }
+            batch.set(
+                db.collection("farmCodes").document(newCode),
+                mapOf(
+                    "ownerId" to uid,
+                    "farmName" to farmName,
+                    "joinCode" to newCode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                userRef,
+                mapOf(
+                    "farmJoinCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            newCode
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, userRef.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun joinFarmByCode(
+        joinCode: String,
+        displayName: String,
+        email: String
+    ): Result<JoinedFarmInfo> = runCatching {
+        val uid = requireUserId()
+        val normalized = joinCode.trim().uppercase()
+        if (!normalized.matches(validCodeRegex)) {
+            throw IllegalArgumentException("Enter a valid 4–16 character Farm ID (letters and numbers).")
+        }
+        val codeRef = db.collection("farmCodes").document(normalized)
+        try {
+            val codeSnap = codeRef.get().await()
+            if (!codeSnap.exists()) {
+                throw IllegalArgumentException("No dairy farm found for code \"$normalized\". Verify the ID with your Farm Admin.")
+            }
+            val ownerId = codeSnap.getString("ownerId").orEmpty()
+            val farmName = codeSnap.getString("farmName").orEmpty().ifBlank { "Synced Dairy Farm" }
+            if (ownerId.isBlank()) {
+                throw IllegalStateException("This farm code record is incomplete.")
+            }
+            if (ownerId == uid) {
+                return@runCatching JoinedFarmInfo(
+                    ownerId = uid,
+                    farmName = farmName,
+                    joinCode = normalized
+                )
+            }
+            val memberRef = db.collection("users").document(ownerId)
+                .collection("members").document(uid)
+            val existingMember = memberRef.get().await()
+            val cleanName = displayName.trim().ifBlank { "Farm Staff" }.take(100)
+            val cleanEmail = email.trim().take(150)
+            if (existingMember.exists()) {
+                memberRef.update(
+                    mapOf(
+                        "displayName" to cleanName,
+                        "email" to cleanEmail,
+                        "joinCodeUsed" to normalized,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                memberRef.set(
+                    mapOf(
+                        "userId" to ownerId,
+                        "memberUid" to uid,
+                        "displayName" to cleanName,
+                        "email" to cleanEmail,
+                        "joinCodeUsed" to normalized,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            JoinedFarmInfo(
+                ownerId = ownerId,
+                farmName = farmName,
+                joinCode = normalized
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, codeRef.path, auth)
+            throw e
+        }
+    }
+
+    suspend fun leaveFarm(farmOwnerId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        if (farmOwnerId.isNotBlank() && farmOwnerId != uid) {
+            val memberRef = db.collection("users").document(farmOwnerId)
+                .collection("members").document(uid)
+            try {
+                memberRef.delete().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.DELETE, memberRef.path, auth)
+                throw e
+            }
+        }
+    }
+
+    private suspend fun allocateUniqueFarmCode(): String {
+        repeat(6) {
+            val candidate = generateRandomCode()
+            val snap = db.collection("farmCodes").document(candidate).get().await()
+            if (!snap.exists()) return candidate
+        }
+        throw IllegalStateException("Unable to allocate a unique Farm ID right now. Please try again.")
     }
 
     suspend fun migrateLegacyDollarDefaultToRupees(): Result<Unit> = runCatching {
@@ -223,10 +442,11 @@ class FarmProfileRepository(
     suspend fun updateProfile(profile: UserProfile): Result<Unit> = runCatching {
         val uid = requireUserId()
         val docRef = db.collection("users").document(uid)
+        val cleanFarmName = profile.farmName.ifBlank { "My Dairy Farm" }.take(100)
         val updates = mapOf(
             "displayName" to profile.displayName.ifBlank { "Dairy Farmer" }.take(100),
             "email" to profile.email.take(150),
-            "farmName" to profile.farmName.ifBlank { "My Dairy Farm" }.take(100),
+            "farmName" to cleanFarmName,
             "currencySymbol" to profile.currencySymbol.ifBlank { "₹" }.take(6),
             "defaultMilkPrice" to profile.defaultMilkPrice.coerceIn(0.0, 10000.0),
             "feedingRemindersEnabled" to profile.feedingRemindersEnabled,
@@ -236,6 +456,19 @@ class FarmProfileRepository(
         )
         try {
             docRef.update(updates).await()
+            val code = profile.farmJoinCode.trim().uppercase()
+            if (code.matches(validCodeRegex)) {
+                val codeRef = db.collection("farmCodes").document(code)
+                val codeSnap = codeRef.get().await()
+                if (codeSnap.exists() && codeSnap.getString("ownerId") == uid) {
+                    codeRef.update(
+                        mapOf(
+                            "farmName" to cleanFarmName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

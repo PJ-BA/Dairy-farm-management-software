@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -46,6 +47,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -126,6 +128,15 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 }
 
 private enum class FarmTab { HOME, MILK, FEEDING, FINANCE, SETTINGS }
+
+enum class QuickFarmAction {
+    LOG_MILK,
+    ADD_CATTLE,
+    ADD_REMINDER,
+    ADD_FEED,
+    LOG_INCOME,
+    LOG_EXPENSE
+}
 
 private data class NavDestination(
     val tab: FarmTab,
@@ -215,6 +226,8 @@ private fun AuthenticatedDairyShell(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val isJoinedFarm by viewModel.isJoinedFarm.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -225,17 +238,13 @@ private fun AuthenticatedDairyShell(
 
     var activeTab by rememberSaveable { mutableStateOf(FarmTab.HOME) }
     var milkSubTab by rememberSaveable { mutableIntStateOf(0) }
-    var addMilkTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var addCattleTrigger by rememberSaveable { mutableIntStateOf(0) }
     var feedingSubTab by rememberSaveable { mutableIntStateOf(0) }
-    var addScheduleTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var addFeedTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var addTxTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var addTxType by rememberSaveable { mutableStateOf("Income") }
+    var pendingQuickAction by remember { mutableStateOf<QuickFarmAction?>(null) }
     var showReportsSheet by remember { mutableStateOf(false) }
     var showSwitchProfileSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeProfile?.id) {
+        pendingQuickAction = null
         activeTab = FarmTab.HOME
     }
 
@@ -279,7 +288,18 @@ private fun AuthenticatedDairyShell(
                     Button(onClick = { activeTab = FarmTab.HOME }) {
                         Text("Retry")
                     }
+                    if (isJoinedFarm) {
+                        OutlinedButton(onClick = viewModel::leaveJoinedFarm) {
+                            Text("Switch to My Own Farm")
+                        }
+                    }
                 }
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                )
             }
         }
         is UiState.Success -> {
@@ -287,15 +307,29 @@ private fun AuthenticatedDairyShell(
             val selectedProfile = activeProfile
 
             if (selectedProfile == null) {
-                ProfilePickerScreen(
-                    farmName = data.profile?.farmName ?: "${userName.ifBlank { "Dairy" }}'s Farm",
-                    userEmail = userEmail,
-                    profiles = data.staffProfiles,
-                    onSelectProfile = { chosen ->
-                        activeTab = FarmTab.HOME
-                        viewModel.selectProfile(chosen.id)
-                    }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ProfilePickerScreen(
+                        farmName = data.profile?.farmName ?: "${userName.ifBlank { "Dairy" }}'s Farm",
+                        userEmail = userEmail,
+                        profiles = data.staffProfiles,
+                        isJoinedFarm = isJoinedFarm,
+                        farmJoinCode = data.profile?.farmJoinCode.orEmpty(),
+                        isJoiningFarm = isSaving,
+                        onSelectProfile = { chosen ->
+                            activeTab = FarmTab.HOME
+                            viewModel.selectProfile(chosen.id)
+                        },
+                        onJoinFarmByCode = viewModel::joinFarmByCode,
+                        onLeaveJoinedFarm = viewModel::leaveJoinedFarm
+                    )
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
             } else {
                 val activeRole = selectedProfile.farmRole
                 val destinations = remember(activeRole) { destinationsForRole(activeRole) }
@@ -311,6 +345,7 @@ private fun AuthenticatedDairyShell(
                         ActiveRoleTopBar(
                             farmName = data.profile?.farmName?.ifBlank { "DairyLedger" } ?: "DairyLedger",
                             activeProfile = selectedProfile,
+                            isJoinedFarm = isJoinedFarm,
                             onSwitchClick = { showSwitchProfileSheet = true }
                         )
                     }
@@ -322,54 +357,61 @@ private fun AuthenticatedDairyShell(
                                 activeProfile = selectedProfile,
                                 onSwitchProfile = { showSwitchProfileSheet = true },
                                 onOpenMilkTab = {
-                                    if (activeRole.canAccessMilk) activeTab = FarmTab.MILK
+                                    if (activeRole.canAccessMilk) {
+                                        pendingQuickAction = null
+                                        activeTab = FarmTab.MILK
+                                    }
                                 },
                                 onOpenFeedingTab = {
-                                    if (activeRole.canAccessFeeding) activeTab = FarmTab.FEEDING
+                                    if (activeRole.canAccessFeeding) {
+                                        pendingQuickAction = null
+                                        activeTab = FarmTab.FEEDING
+                                    }
                                 },
                                 onOpenFinanceTab = {
-                                    if (activeRole.canAccessFinance) activeTab = FarmTab.FINANCE
+                                    if (activeRole.canAccessFinance) {
+                                        pendingQuickAction = null
+                                        activeTab = FarmTab.FINANCE
+                                    }
                                 },
                                 onQuickLogMilk = {
                                     if (activeRole.canAccessMilk) {
                                         milkSubTab = 0
+                                        pendingQuickAction = QuickFarmAction.LOG_MILK
                                         activeTab = FarmTab.MILK
-                                        addMilkTrigger++
                                     }
                                 },
                                 onQuickAddCattle = {
                                     if (activeRole.canAccessMilk) {
                                         milkSubTab = 1
+                                        pendingQuickAction = QuickFarmAction.ADD_CATTLE
                                         activeTab = FarmTab.MILK
-                                        addCattleTrigger++
                                     }
                                 },
                                 onQuickAddReminder = {
                                     if (activeRole.canAccessFeeding) {
                                         feedingSubTab = 0
+                                        pendingQuickAction = QuickFarmAction.ADD_REMINDER
                                         activeTab = FarmTab.FEEDING
-                                        addScheduleTrigger++
                                     }
                                 },
                                 onQuickAddFeed = {
                                     if (activeRole.canAccessFeeding) {
                                         feedingSubTab = 1
+                                        pendingQuickAction = QuickFarmAction.ADD_FEED
                                         activeTab = FarmTab.FEEDING
-                                        addFeedTrigger++
                                     }
                                 },
                                 onQuickLogIncome = {
                                     if (activeRole.canAccessFinance) {
-                                        addTxType = "Income"
+                                        pendingQuickAction = QuickFarmAction.LOG_INCOME
                                         activeTab = FarmTab.FINANCE
-                                        addTxTrigger++
                                     }
                                 },
                                 onQuickLogExpense = {
                                     if (activeRole.canAccessFinance) {
-                                        addTxType = "Expense"
+                                        pendingQuickAction = QuickFarmAction.LOG_EXPENSE
                                         activeTab = FarmTab.FINANCE
-                                        addTxTrigger++
                                     }
                                 },
                                 onQuickCompleteSchedule = { schedule ->
@@ -384,6 +426,7 @@ private fun AuthenticatedDairyShell(
                                             notes = "Logged from Dashboard"
                                         )
                                     } else if (activeRole.canAccessFeeding) {
+                                        pendingQuickAction = null
                                         activeTab = FarmTab.FEEDING
                                     }
                                 },
@@ -393,8 +436,8 @@ private fun AuthenticatedDairyShell(
                                 MilkScreen(
                                     data = data,
                                     initialSubTab = milkSubTab,
-                                    openAddMilkTrigger = addMilkTrigger,
-                                    openAddCattleTrigger = addCattleTrigger,
+                                    pendingQuickAction = pendingQuickAction,
+                                    onConsumeQuickAction = { pendingQuickAction = null },
                                     onSaveCattle = viewModel::saveCattle,
                                     onDeleteCattle = viewModel::deleteCattle,
                                     onSaveMilkRecord = viewModel::saveMilkRecord,
@@ -408,8 +451,8 @@ private fun AuthenticatedDairyShell(
                                 FeedingScreen(
                                     data = data,
                                     initialSubTab = feedingSubTab,
-                                    openAddScheduleTrigger = addScheduleTrigger,
-                                    openAddFeedTrigger = addFeedTrigger,
+                                    pendingQuickAction = pendingQuickAction,
+                                    onConsumeQuickAction = { pendingQuickAction = null },
                                     onSaveFeedItem = viewModel::saveFeedItem,
                                     onRestockFeedItem = viewModel::restockFeedItem,
                                     onDeleteFeedItem = viewModel::deleteFeedItem,
@@ -425,8 +468,8 @@ private fun AuthenticatedDairyShell(
                             FarmTab.FINANCE -> if (activeRole.canAccessFinance) {
                                 FinanceScreen(
                                     data = data,
-                                    openAddTxTrigger = addTxTrigger,
-                                    openAddTxType = addTxType,
+                                    pendingQuickAction = pendingQuickAction,
+                                    onConsumeQuickAction = { pendingQuickAction = null },
                                     onSaveTransaction = viewModel::saveTransaction,
                                     onDeleteTransaction = viewModel::deleteTransaction,
                                     onOpenReports = { showReportsSheet = true },
@@ -440,10 +483,15 @@ private fun AuthenticatedDairyShell(
                                 activeProfile = selectedProfile,
                                 userEmail = userEmail,
                                 userName = userName,
+                                isJoinedFarm = isJoinedFarm,
+                                isSaving = isSaving,
                                 onSwitchProfile = { showSwitchProfileSheet = true },
                                 onSaveStaffProfile = viewModel::saveStaffProfile,
                                 onSaveProfile = viewModel::updateProfile,
                                 onOpenReports = { showReportsSheet = true },
+                                onJoinFarmByCode = viewModel::joinFarmByCode,
+                                onLeaveJoinedFarm = viewModel::leaveJoinedFarm,
+                                onRegenerateFarmCode = viewModel::regenerateFarmJoinCode,
                                 modifier = contentModifier
                             )
                         }
@@ -458,7 +506,10 @@ private fun AuthenticatedDairyShell(
                                 destinations.forEach { dest ->
                                     NavigationRailItem(
                                         selected = activeTab == dest.tab,
-                                        onClick = { activeTab = dest.tab },
+                                        onClick = {
+                                            pendingQuickAction = null
+                                            activeTab = dest.tab
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = if (activeTab == dest.tab) dest.selectedIcon else dest.unselectedIcon,
@@ -493,7 +544,10 @@ private fun AuthenticatedDairyShell(
                                     destinations.forEach { dest ->
                                         NavigationBarItem(
                                             selected = activeTab == dest.tab,
-                                            onClick = { activeTab = dest.tab },
+                                            onClick = {
+                                                pendingQuickAction = null
+                                                activeTab = dest.tab
+                                            },
                                             icon = {
                                                 Icon(
                                                     imageVector = if (activeTab == dest.tab) dest.selectedIcon else dest.unselectedIcon,
@@ -543,6 +597,7 @@ private fun AuthenticatedDairyShell(
 private fun ActiveRoleTopBar(
     farmName: String,
     activeProfile: StaffProfile,
+    isJoinedFarm: Boolean,
     onSwitchClick: () -> Unit
 ) {
     val role = activeProfile.farmRole
@@ -568,7 +623,11 @@ private fun ActiveRoleTopBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Signed in as ${activeProfile.name.ifBlank { role.title }}",
+                        text = if (isJoinedFarm) {
+                            "Synced Farm • ${activeProfile.name.ifBlank { role.title }}"
+                        } else {
+                            "Signed in as ${activeProfile.name.ifBlank { role.title }}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

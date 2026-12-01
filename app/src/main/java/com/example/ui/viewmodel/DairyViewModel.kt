@@ -26,6 +26,7 @@ import com.example.notifications.FeedingReminderManager
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -67,6 +69,9 @@ class DairyViewModel(
     private val financeRepository: FinanceRepository
 ) : ViewModel() {
 
+    private val prefs = appContext.getSharedPreferences("dairy_prefs", Context.MODE_PRIVATE)
+    private val activeFarmPrefKey = "active_farm_owner_$currentUserId"
+
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -76,36 +81,44 @@ class DairyViewModel(
     private val _activeProfileId = MutableStateFlow<String?>(null)
     val activeProfileId: StateFlow<String?> = _activeProfileId.asStateFlow()
 
-    private val profileFlow = profileRepository.observeProfile(currentUserId)
-    private val staffProfilesFlow = profileRepository.observeStaffProfiles(currentUserId)
-    private val cattleFlow = milkRepository.observeCattle(currentUserId)
-    private val milkRecordsFlow = milkRepository.observeMilkRecords(currentUserId)
-    private val feedItemsFlow = feedingRepository.observeFeedItems(currentUserId)
-    private val schedulesFlow = feedingRepository.observeFeedingSchedules(currentUserId)
-    private val feedingRecordsFlow = feedingRepository.observeFeedingRecords(currentUserId)
-    private val transactionsFlow = financeRepository.observeTransactions(currentUserId)
+    private val _activeFarmOwnerId = MutableStateFlow(
+        prefs.getString(activeFarmPrefKey, currentUserId)?.takeIf { it.isNotBlank() } ?: currentUserId
+    )
+    val activeFarmOwnerId: StateFlow<String> = _activeFarmOwnerId.asStateFlow()
 
-    val uiState: StateFlow<UiState<DairyDashboardData>> = combine(
-        profileFlow,
-        staffProfilesFlow,
-        cattleFlow,
-        milkRecordsFlow,
-        feedItemsFlow
-    ) { profile, staffProfiles, cattle, milkRecords, feedItems ->
-        DairyDashboardData(
-            profile = profile,
-            staffProfiles = staffProfiles,
-            cattle = cattle,
-            milkRecords = milkRecords,
-            feedItems = feedItems
+    val isJoinedFarm: StateFlow<Boolean> = _activeFarmOwnerId
+        .map { it != currentUserId }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = _activeFarmOwnerId.value != currentUserId
         )
-    }.combine(schedulesFlow) { partial, schedules ->
-        partial.copy(feedingSchedules = schedules)
-    }.combine(feedingRecordsFlow) { partial, feedingRecords ->
-        partial.copy(feedingRecords = feedingRecords)
-    }.combine(transactionsFlow) { partial, transactions ->
-        partial.copy(transactions = transactions)
-    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val uiState: StateFlow<UiState<DairyDashboardData>> = _activeFarmOwnerId
+        .flatMapLatest { ownerId ->
+            combine(
+                profileRepository.observeProfile(ownerId),
+                profileRepository.observeStaffProfiles(ownerId),
+                milkRepository.observeCattle(ownerId),
+                milkRepository.observeMilkRecords(ownerId),
+                feedingRepository.observeFeedItems(ownerId)
+            ) { profile, staffProfiles, cattle, milkRecords, feedItems ->
+                DairyDashboardData(
+                    profile = profile,
+                    staffProfiles = staffProfiles,
+                    cattle = cattle,
+                    milkRecords = milkRecords,
+                    feedItems = feedItems
+                )
+            }.combine(feedingRepository.observeFeedingSchedules(ownerId)) { partial, schedules ->
+                partial.copy(feedingSchedules = schedules)
+            }.combine(feedingRepository.observeFeedingRecords(ownerId)) { partial, feedingRecords ->
+                partial.copy(feedingRecords = feedingRecords)
+            }.combine(financeRepository.observeTransactions(ownerId)) { partial, transactions ->
+                partial.copy(transactions = transactions)
+            }
+        }
         .map<DairyDashboardData, UiState<DairyDashboardData>> { data ->
             FeedingReminderManager.syncAllReminders(
                 appContext,
@@ -143,20 +156,27 @@ class DairyViewModel(
 
     init {
         viewModelScope.launch {
-            profileRepository.ensureProfileExists(userDisplayName, userEmail)
-                .onFailure { Log.w(TAG, "Profile initialization notice: ${it.message}") }
-            val prefs = appContext.getSharedPreferences("dairy_prefs", Context.MODE_PRIVATE)
-            val migrationKey = "migrated_currency_inr_v1_$currentUserId"
-            if (!prefs.getBoolean(migrationKey, false)) {
-                profileRepository.migrateLegacyDollarDefaultToRupees()
-                    .onSuccess {
-                        prefs.edit().putBoolean(migrationKey, true).apply()
-                    }
-                    .onFailure { Log.w(TAG, "Currency migration notice: ${it.message}") }
+            if (_activeFarmOwnerId.value == currentUserId) {
+                ensureOwnFarmInitialized()
             }
-            profileRepository.ensureDefaultStaffProfiles()
-                .onFailure { Log.w(TAG, "Staff profile initialization notice: ${it.message}") }
         }
+    }
+
+    private suspend fun ensureOwnFarmInitialized() {
+        profileRepository.ensureProfileExists(userDisplayName, userEmail)
+            .onFailure { Log.w(TAG, "Profile initialization notice: ${it.message}") }
+        val migrationKey = "migrated_currency_inr_v1_$currentUserId"
+        if (!prefs.getBoolean(migrationKey, false)) {
+            profileRepository.migrateLegacyDollarDefaultToRupees()
+                .onSuccess {
+                    prefs.edit().putBoolean(migrationKey, true).apply()
+                }
+                .onFailure { Log.w(TAG, "Currency migration notice: ${it.message}") }
+        }
+        profileRepository.ensureDefaultStaffProfiles()
+            .onFailure { Log.w(TAG, "Staff profile initialization notice: ${it.message}") }
+        profileRepository.ensureFarmJoinCode("${userDisplayName.ifBlank { "Dairy Farmer" }}'s Dairy Farm")
+            .onFailure { Log.w(TAG, "Farm join code initialization notice: ${it.message}") }
     }
 
     fun selectProfile(profileId: String) {
@@ -165,6 +185,60 @@ class DairyViewModel(
 
     fun clearActiveProfile() {
         _activeProfileId.value = null
+    }
+
+    fun joinFarmByCode(code: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            try {
+                val res = profileRepository.joinFarmByCode(
+                    joinCode = code,
+                    displayName = userDisplayName,
+                    email = userEmail
+                )
+                res.onSuccess { info ->
+                    prefs.edit().putString(activeFarmPrefKey, info.ownerId).apply()
+                    _activeProfileId.value = null
+                    _activeFarmOwnerId.value = info.ownerId
+                    _events.emit("Joined ${info.farmName}")
+                }.onFailure { err ->
+                    _events.emit(err.localizedMessage ?: "Unable to join farm with that code")
+                }
+            } finally {
+                _isSaving.value = false
+            }
+        }
+    }
+
+    fun leaveJoinedFarm() {
+        viewModelScope.launch {
+            val previousOwner = _activeFarmOwnerId.value
+            _isSaving.value = true
+            try {
+                if (previousOwner != currentUserId) {
+                    profileRepository.leaveFarm(previousOwner)
+                        .onFailure { Log.w(TAG, "Leave farm notice: ${it.message}") }
+                }
+                prefs.edit().putString(activeFarmPrefKey, currentUserId).apply()
+                _activeProfileId.value = null
+                _activeFarmOwnerId.value = currentUserId
+                ensureOwnFarmInitialized()
+                _events.emit("Switched back to your own farm")
+            } finally {
+                _isSaving.value = false
+            }
+        }
+    }
+
+    fun regenerateFarmJoinCode() {
+        if (_activeFarmOwnerId.value != currentUserId) {
+            viewModelScope.launch { _events.emit("Only the Farm Owner can regenerate the Farm Join ID.") }
+            return
+        }
+        if (!requirePermission { it.canManageFarmSettings }) return
+        runWrite("New Farm Join ID generated") {
+            profileRepository.regenerateFarmJoinCode("${userDisplayName.ifBlank { "Dairy Farmer" }}'s Dairy Farm")
+        }
     }
 
     private fun currentRoleOrNull(): FarmRole? = activeProfile.value?.farmRole
@@ -202,6 +276,10 @@ class DairyViewModel(
 
     // --- Profile, Staff Roles & Settings ---
     fun updateProfile(profile: UserProfile) {
+        if (_activeFarmOwnerId.value != currentUserId) {
+            viewModelScope.launch { _events.emit("Only the Farm Owner can modify farm preferences.") }
+            return
+        }
         if (!requirePermission { it.canManageFarmSettings }) return
         runWrite("Farm settings saved") {
             profileRepository.updateProfile(profile)
@@ -209,6 +287,10 @@ class DairyViewModel(
     }
 
     fun saveStaffProfile(staffProfile: StaffProfile) {
+        if (_activeFarmOwnerId.value != currentUserId) {
+            viewModelScope.launch { _events.emit("Only the Farm Owner can edit staff roles or PINs.") }
+            return
+        }
         if (!requirePermission { it.canManageFarmSettings }) return
         runWrite("${staffProfile.name.ifBlank { staffProfile.farmRole.title }} profile updated") {
             profileRepository.saveStaffProfile(staffProfile)
@@ -218,55 +300,60 @@ class DairyViewModel(
     // --- Cattle CRUD ---
     fun saveCattle(cattle: Cattle) {
         if (!requirePermission { it.canAccessMilk }) return
+        val targetOwner = _activeFarmOwnerId.value
         if (cattle.id.isBlank()) {
             runWrite("Cattle ${cattle.tagNumber} registered") {
-                milkRepository.addCattle(cattle)
+                milkRepository.addCattle(cattle, farmOwnerId = targetOwner)
             }
         } else {
             runWrite("Cattle ${cattle.tagNumber} updated") {
-                milkRepository.updateCattle(cattle)
+                milkRepository.updateCattle(cattle, farmOwnerId = targetOwner)
             }
         }
     }
 
     fun deleteCattle(cattleId: String) {
         if (!requirePermission { it.canAccessMilk }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Cattle record removed") {
-            milkRepository.deleteCattle(cattleId)
+            milkRepository.deleteCattle(cattleId, farmOwnerId = targetOwner)
         }
     }
 
     // --- Milk Records CRUD ---
     fun saveMilkRecord(record: MilkRecord) {
         if (!requirePermission { it.canAccessMilk }) return
+        val targetOwner = _activeFarmOwnerId.value
         if (record.id.isBlank()) {
             runWrite("Milk yield recorded") {
-                milkRepository.addMilkRecord(record)
+                milkRepository.addMilkRecord(record, farmOwnerId = targetOwner)
             }
         } else {
             runWrite("Milk record updated") {
-                milkRepository.updateMilkRecord(record)
+                milkRepository.updateMilkRecord(record, farmOwnerId = targetOwner)
             }
         }
     }
 
     fun deleteMilkRecord(recordId: String) {
         if (!requirePermission { it.canAccessMilk }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Milk record deleted") {
-            milkRepository.deleteMilkRecord(recordId)
+            milkRepository.deleteMilkRecord(recordId, farmOwnerId = targetOwner)
         }
     }
 
     // --- Feed Inventory CRUD ---
     fun saveFeedItem(item: FeedItem) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         if (item.id.isBlank()) {
             runWrite("${item.name} added to feed stock") {
-                feedingRepository.addFeedItem(item)
+                feedingRepository.addFeedItem(item, farmOwnerId = targetOwner)
             }
         } else {
             runWrite("${item.name} updated") {
-                feedingRepository.updateFeedItem(item)
+                feedingRepository.updateFeedItem(item, farmOwnerId = targetOwner)
             }
         }
     }
@@ -280,21 +367,23 @@ class DairyViewModel(
         paymentMethod: String
     ) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         viewModelScope.launch {
             _isSaving.value = true
             try {
                 val newQty = (feedItem.quantity + addedQty).coerceAtLeast(0.0)
-                val res = feedingRepository.restockFeedItem(feedItem.id, newQty)
+                val res = feedingRepository.restockFeedItem(feedItem.id, newQty, farmOwnerId = targetOwner)
                 if (res.isSuccess && recordExpense && totalPurchaseCost > 0.0) {
                     financeRepository.addTransaction(
-                        FarmTransaction(
+                        tx = FarmTransaction(
                             date = date,
                             type = "Expense",
                             category = "Cattle Feed",
                             description = "Restocked $addedQty ${feedItem.unit} of ${feedItem.name}",
                             amount = totalPurchaseCost,
                             paymentMethod = paymentMethod
-                        )
+                        ),
+                        farmOwnerId = targetOwner
                     )
                 }
                 res.onSuccess {
@@ -310,30 +399,33 @@ class DairyViewModel(
 
     fun deleteFeedItem(feedId: String) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Feed item removed") {
-            feedingRepository.deleteFeedItem(feedId)
+            feedingRepository.deleteFeedItem(feedId, farmOwnerId = targetOwner)
         }
     }
 
     // --- Feeding Schedules & Activities ---
     fun saveFeedingSchedule(schedule: FeedingSchedule) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         if (schedule.id.isBlank()) {
             runWrite("Feeding schedule created") {
-                feedingRepository.addFeedingSchedule(schedule)
+                feedingRepository.addFeedingSchedule(schedule, farmOwnerId = targetOwner)
             }
         } else {
             runWrite("Feeding schedule updated") {
-                feedingRepository.updateFeedingSchedule(schedule)
+                feedingRepository.updateFeedingSchedule(schedule, farmOwnerId = targetOwner)
             }
         }
     }
 
     fun deleteFeedingSchedule(scheduleId: String) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         FeedingReminderManager.cancelReminder(appContext, scheduleId)
         runWrite("Schedule removed") {
-            feedingRepository.deleteFeedingSchedule(scheduleId)
+            feedingRepository.deleteFeedingSchedule(scheduleId, farmOwnerId = targetOwner)
         }
     }
 
@@ -346,6 +438,7 @@ class DairyViewModel(
         notes: String
     ) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Feeding logged & stock updated") {
             feedingRepository.completeFeedingActivity(
                 schedule = schedule,
@@ -353,36 +446,40 @@ class DairyViewModel(
                 quantityConsumed = quantityConsumed,
                 date = date,
                 time = time,
-                notes = notes
+                notes = notes,
+                farmOwnerId = targetOwner
             )
         }
     }
 
     fun markFeedingMissed(schedule: FeedingSchedule, date: String, time: String) {
         if (!requirePermission { it.canAccessFeeding }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Marked as missed") {
-            feedingRepository.markFeedingMissed(schedule, date, time)
+            feedingRepository.markFeedingMissed(schedule, date, time, farmOwnerId = targetOwner)
         }
     }
 
     // --- Financial Transactions CRUD ---
     fun saveTransaction(tx: FarmTransaction) {
         if (!requirePermission { it.canAccessFinance }) return
+        val targetOwner = _activeFarmOwnerId.value
         if (tx.id.isBlank()) {
             runWrite("${tx.type} recorded") {
-                financeRepository.addTransaction(tx)
+                financeRepository.addTransaction(tx, farmOwnerId = targetOwner)
             }
         } else {
             runWrite("Transaction updated") {
-                financeRepository.updateTransaction(tx)
+                financeRepository.updateTransaction(tx, farmOwnerId = targetOwner)
             }
         }
     }
 
     fun deleteTransaction(txId: String) {
         if (!requirePermission { it.canAccessFinance }) return
+        val targetOwner = _activeFarmOwnerId.value
         runWrite("Transaction deleted") {
-            financeRepository.deleteTransaction(txId)
+            financeRepository.deleteTransaction(txId, farmOwnerId = targetOwner)
         }
     }
 

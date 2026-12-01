@@ -50,18 +50,22 @@ class FeedingRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
             }
     }
 
-    suspend fun addFeedItem(item: FeedItem): Result<String> = runCatching {
+    suspend fun addFeedItem(
+        item: FeedItem,
+        farmOwnerId: String = requireUserId()
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("feedItems").document()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedItems").document()
         val payload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "name" to item.name.trim().take(80),
             "category" to item.category,
             "quantity" to item.quantity.coerceIn(0.0, 1000000.0),
@@ -82,10 +86,14 @@ class FeedingRepository(
         }
     }
 
-    suspend fun updateFeedItem(item: FeedItem): Result<Unit> = runCatching {
+    suspend fun updateFeedItem(
+        item: FeedItem,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
         require(item.id.isNotBlank()) { "FeedItem ID must not be blank for update" }
-        val docRef = db.collection("users").document(uid).collection("feedItems").document(item.id)
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedItems").document(item.id)
         val updates = mapOf(
             "name" to item.name.trim().take(80),
             "category" to item.category,
@@ -107,10 +115,12 @@ class FeedingRepository(
 
     suspend fun restockFeedItem(
         feedId: String,
-        newTotalQuantity: Double
+        newTotalQuantity: Double,
+        farmOwnerId: String = requireUserId()
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("feedItems").document(feedId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedItems").document(feedId)
         val updates = mapOf(
             "quantity" to newTotalQuantity.coerceIn(0.0, 1000000.0),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -125,9 +135,13 @@ class FeedingRepository(
         }
     }
 
-    suspend fun deleteFeedItem(feedId: String): Result<Unit> = runCatching {
+    suspend fun deleteFeedItem(
+        feedId: String,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("feedItems").document(feedId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedItems").document(feedId)
         try {
             docRef.delete().await()
         } catch (e: CancellationException) {
@@ -152,18 +166,22 @@ class FeedingRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
             }
     }
 
-    suspend fun addFeedingSchedule(schedule: FeedingSchedule): Result<String> = runCatching {
+    suspend fun addFeedingSchedule(
+        schedule: FeedingSchedule,
+        farmOwnerId: String = requireUserId()
+    ): Result<String> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("feedingSchedules").document()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedingSchedules").document()
         val payload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "title" to schedule.title.trim().take(100),
             "targetGroup" to schedule.targetGroup.trim().take(80),
             "feedId" to schedule.feedId,
@@ -187,10 +205,14 @@ class FeedingRepository(
         }
     }
 
-    suspend fun updateFeedingSchedule(schedule: FeedingSchedule): Result<Unit> = runCatching {
+    suspend fun updateFeedingSchedule(
+        schedule: FeedingSchedule,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
         require(schedule.id.isNotBlank()) { "FeedingSchedule ID must not be blank for update" }
-        val docRef = db.collection("users").document(uid).collection("feedingSchedules").document(schedule.id)
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedingSchedules").document(schedule.id)
         val updates = mapOf(
             "title" to schedule.title.trim().take(100),
             "targetGroup" to schedule.targetGroup.trim().take(80),
@@ -213,9 +235,13 @@ class FeedingRepository(
         }
     }
 
-    suspend fun deleteFeedingSchedule(scheduleId: String): Result<Unit> = runCatching {
+    suspend fun deleteFeedingSchedule(
+        scheduleId: String,
+        farmOwnerId: String = requireUserId()
+    ): Result<Unit> = runCatching {
         val uid = requireUserId()
-        val docRef = db.collection("users").document(uid).collection("feedingSchedules").document(scheduleId)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val docRef = db.collection("users").document(targetOwnerId).collection("feedingSchedules").document(scheduleId)
         try {
             docRef.delete().await()
         } catch (e: CancellationException) {
@@ -244,7 +270,7 @@ class FeedingRepository(
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
-                if (auth.currentUser?.uid == userId) {
+                if (auth.currentUser != null) {
                     handleFirestoreError(firestoreError ?: error, OperationType.LIST, colRef.path, auth)
                 }
                 throw error
@@ -261,17 +287,19 @@ class FeedingRepository(
         quantityConsumed: Double,
         date: String,
         time: String,
-        notes: String
+        notes: String,
+        farmOwnerId: String = requireUserId()
     ): Result<String> = runCatching {
         val uid = requireUserId()
-        val userDoc = db.collection("users").document(uid)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val userDoc = db.collection("users").document(targetOwnerId)
         val recordRef = userDoc.collection("feedingRecords").document()
         val feedRef = userDoc.collection("feedItems").document(feedItem.id)
         val safeConsumed = quantityConsumed.coerceIn(0.01, 100000.0)
         val updatedStock = (feedItem.quantity - safeConsumed).coerceAtLeast(0.0)
 
         val recordPayload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "scheduleId" to (schedule?.id ?: ""),
             "scheduleTitle" to (schedule?.title ?: "Manual Feeding: ${feedItem.name}").take(100),
             "feedId" to feedItem.id,
@@ -320,14 +348,16 @@ class FeedingRepository(
         schedule: FeedingSchedule,
         date: String,
         time: String,
-        notes: String = ""
+        notes: String = "",
+        farmOwnerId: String = requireUserId()
     ): Result<String> = runCatching {
         val uid = requireUserId()
-        val userDoc = db.collection("users").document(uid)
+        val targetOwnerId = farmOwnerId.ifBlank { uid }
+        val userDoc = db.collection("users").document(targetOwnerId)
         val recordRef = userDoc.collection("feedingRecords").document()
         val scheduleRef = userDoc.collection("feedingSchedules").document(schedule.id)
         val recordPayload = mapOf(
-            "userId" to uid,
+            "userId" to targetOwnerId,
             "scheduleId" to schedule.id,
             "scheduleTitle" to schedule.title.trim().take(100),
             "feedId" to schedule.feedId,
