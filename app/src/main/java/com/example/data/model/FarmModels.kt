@@ -13,14 +13,75 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val farmName: String = "My Dairy Farm",
-    val currencySymbol: String = "$",
-    val defaultMilkPrice: Double = 1.50,
+    val currencySymbol: String = "₹",
+    val defaultMilkPrice: Double = 60.0,
     val feedingRemindersEnabled: Boolean = true,
     val lowStockAlertsEnabled: Boolean = true,
     val productionDropAlertsEnabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+enum class FarmRole(
+    val title: String,
+    val subtitle: String,
+    val canAccessMilk: Boolean,
+    val canAccessFeeding: Boolean,
+    val canAccessFinance: Boolean,
+    val canManageFarmSettings: Boolean
+) {
+    ADMIN(
+        title = "Farm Admin",
+        subtitle = "Full access to Milk, Feeding, Finance & Settings",
+        canAccessMilk = true,
+        canAccessFeeding = true,
+        canAccessFinance = true,
+        canManageFarmSettings = true
+    ),
+    CATTLE_HANDLER(
+        title = "Cattle Handler",
+        subtitle = "Manage cattle herd & daily milk production",
+        canAccessMilk = true,
+        canAccessFeeding = false,
+        canAccessFinance = false,
+        canManageFarmSettings = false
+    ),
+    INVENTORY_MANAGER(
+        title = "Inventory Manager",
+        subtitle = "Manage feed stock, schedules & reminders",
+        canAccessMilk = false,
+        canAccessFeeding = true,
+        canAccessFinance = false,
+        canManageFarmSettings = false
+    ),
+    AUDITOR(
+        title = "Farm Auditor",
+        subtitle = "Manage income, expenses, P&L & reports",
+        canAccessMilk = false,
+        canAccessFeeding = false,
+        canAccessFinance = true,
+        canManageFarmSettings = false
+    );
+
+    companion object {
+        fun fromString(value: String): FarmRole =
+            entries.firstOrNull { it.name == value } ?: ADMIN
+    }
+}
+
+@IgnoreExtraProperties
+data class StaffProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val role: String = FarmRole.ADMIN.name,
+    val pinCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val farmRole: FarmRole
+        get() = FarmRole.fromString(role)
+}
 
 @IgnoreExtraProperties
 data class Cattle(
@@ -148,5 +209,5 @@ object FarmConstants {
         "Other Miscellaneous"
     )
     val PAYMENT_METHODS = listOf("Cash", "UPI", "Bank Transfer", "Card")
-    val CURRENCY_OPTIONS = listOf("$", "₹", "€", "£")
+    val CURRENCY_OPTIONS = listOf("₹", "$", "€", "£")
 }

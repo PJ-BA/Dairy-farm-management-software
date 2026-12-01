@@ -243,3 +243,27 @@ test("FeedItem, FeedingSchedule, FeedingRecord, and FarmTransaction rules enforc
   // Zero amount transaction fails
   await assertFails(txRef.update({ amount: 0, updatedAt: serverTimestamp() }));
 });
+
+test("StaffProfile enforces valid role enum and owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const staffRef = aliceDb.collection("users").doc(ALICE_UID).collection("staffProfiles").doc("role_cattle");
+
+  await assertSucceeds(
+    staffRef.set({
+      userId: ALICE_UID,
+      name: "Cattle Handler",
+      role: "CATTLE_HANDLER",
+      pinCode: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Invalid role rejected
+  await assertFails(staffRef.update({ role: "SUPERUSER", updatedAt: serverTimestamp() }));
+
+  // Cross-user read rejected
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("staffProfiles").get());
+});
+

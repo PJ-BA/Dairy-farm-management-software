@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -31,9 +33,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.TrendingDown
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +47,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -86,6 +86,7 @@ import kotlin.math.abs
 fun FinanceScreen(
     data: DairyDashboardData,
     openAddTxTrigger: Int = 0,
+    openAddTxType: String = "Income",
     onSaveTransaction: (FarmTransaction) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onOpenReports: () -> Unit,
@@ -96,18 +97,24 @@ fun FinanceScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     var showTxSheet by remember { mutableStateOf(false) }
+    var pendingTxType by remember { mutableStateOf("Income") }
     var editingTx by remember { mutableStateOf<FarmTransaction?>(null) }
     var deletingTx by remember { mutableStateOf<FarmTransaction?>(null) }
 
+    val openNewTx: (String) -> Unit = { type ->
+        pendingTxType = type
+        editingTx = null
+        showTxSheet = true
+    }
+
     LaunchedEffect(openAddTxTrigger) {
         if (openAddTxTrigger > 0) {
-            editingTx = null
-            showTxSheet = true
+            openNewTx(openAddTxType)
         }
     }
 
-    val currency = data.profile?.currencySymbol ?: "$"
-    val defaultMilkPrice = data.profile?.defaultMilkPrice ?: 1.50
+    val currency = data.profile?.currencySymbol ?: "₹"
+    val defaultMilkPrice = data.profile?.defaultMilkPrice ?: 60.0
 
     val periodTransactions = remember(data.transactions, selectedPeriod) {
         FarmAnalytics.filterTransactionsByPeriod(data.transactions, selectedPeriod)
@@ -144,54 +151,73 @@ fun FinanceScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingTx = null
-                    showTxSheet = true
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("add_transaction_fab")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add financial transaction")
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Financial Ledger",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenReports,
+                        modifier = Modifier.testTag("finance_export_reports_button")
                     ) {
-                        Text(
-                            text = "Financial Ledger",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        FilledTonalButton(
-                            onClick = onOpenReports,
-                            modifier = Modifier.testTag("finance_export_reports_button")
-                        ) {
-                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Export PDF/CSV")
-                        }
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Export PDF/CSV")
                     }
                 }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { openNewTx("Income") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ProfitGreen,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("finance_add_income_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add Income", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = { openNewTx("Expense") },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("finance_add_expense_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add Expense", maxLines = 1)
+                    }
+                }
+            }
 
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,7 +262,7 @@ fun FinanceScreen(
                                 )
                             }
                             Icon(
-                                imageVector = if (isProfit) Icons.Rounded.TrendingUp else Icons.Rounded.TrendingDown,
+                                imageVector = if (isProfit) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.TrendingDown,
                                 contentDescription = null,
                                 tint = if (isProfit) ProfitGreen else LossCrimson,
                                 modifier = Modifier.size(40.dp)
@@ -435,12 +461,23 @@ fun FinanceScreen(
                     }
                 }
             }
+
+        FloatingActionButton(
+            onClick = { openNewTx(if (typeFilter == "Expense") "Expense" else "Income") },
+            containerColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag("add_transaction_fab")
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = "Add financial transaction")
         }
     }
 
     if (showTxSheet) {
         TransactionFormSheet(
             existing = editingTx,
+            initialType = pendingTxType,
             currency = currency,
             defaultMilkPrice = defaultMilkPrice,
             onDismiss = { showTxSheet = false },
@@ -468,15 +505,16 @@ fun FinanceScreen(
 @Composable
 private fun TransactionFormSheet(
     existing: FarmTransaction?,
+    initialType: String,
     currency: String,
     defaultMilkPrice: Double,
     onDismiss: () -> Unit,
     onSave: (FarmTransaction) -> Unit
 ) {
-    var txType by remember(existing) { mutableStateOf(existing?.type ?: "Income") }
-    var category by remember(existing) {
+    var txType by remember(existing, initialType) { mutableStateOf(existing?.type ?: initialType) }
+    var category by remember(existing, initialType) {
         mutableStateOf(
-            existing?.category ?: if (txType == "Income") FarmConstants.INCOME_CATEGORIES.first() else FarmConstants.EXPENSE_CATEGORIES.first()
+            existing?.category ?: if ((existing?.type ?: initialType) == "Income") FarmConstants.INCOME_CATEGORIES.first() else FarmConstants.EXPENSE_CATEGORIES.first()
         )
     }
     var date by remember(existing) { mutableStateOf(existing?.date ?: FarmAnalytics.todayDateStr()) }

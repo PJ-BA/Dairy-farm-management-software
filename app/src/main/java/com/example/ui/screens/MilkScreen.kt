@@ -25,13 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +40,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -48,13 +50,13 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,126 +110,158 @@ fun MilkScreen(
     var showMilkSheet by remember { mutableStateOf(false) }
     var deletingMilkRecord by remember { mutableStateOf<MilkRecord?>(null) }
 
+    var showNoCattlePrompt by remember { mutableStateOf(false) }
+
+    val openLogMilkFlow: () -> Unit = {
+        if (data.cattle.isEmpty()) {
+            showNoCattlePrompt = true
+        } else {
+            editingMilkRecord = null
+            showMilkSheet = true
+        }
+    }
+
+    val openAddCattleFlow: () -> Unit = {
+        editingCattle = null
+        showCattleSheet = true
+    }
+
     LaunchedEffect(openAddMilkTrigger) {
         if (openAddMilkTrigger > 0) {
             selectedSubTab = 0
-            editingMilkRecord = null
-            showMilkSheet = true
+            openLogMilkFlow()
         }
     }
     LaunchedEffect(openAddCattleTrigger) {
         if (openAddCattleTrigger > 0) {
             selectedSubTab = 1
-            editingCattle = null
-            showCattleSheet = true
+            openAddCattleFlow()
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            if (selectedSubTab == 0) {
-                FloatingActionButton(
-                    onClick = {
-                        if (data.cattle.isEmpty()) {
-                            selectedSubTab = 1
-                            editingCattle = null
-                            showCattleSheet = true
-                        } else {
-                            editingMilkRecord = null
-                            showMilkSheet = true
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("add_milk_record_fab")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Log milk yield")
-                }
-            } else if (selectedSubTab == 1) {
-                FloatingActionButton(
-                    onClick = {
-                        editingCattle = null
-                        showCattleSheet = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("add_cattle_fab")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Register cattle")
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = modifier
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            val tabs = listOf("Daily Entry", "Herd", "Analytics")
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
             ) {
-                val tabs = listOf("Daily Entry", "Herd", "Analytics")
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    tabs.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                            selected = selectedSubTab == index,
-                            onClick = { selectedSubTab = index },
-                            modifier = Modifier.testTag("milk_tab_${label.lowercase().replace(" ", "_")}")
-                        ) {
-                            Text(label, maxLines = 1)
-                        }
+                tabs.forEachIndexed { index, label ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                        selected = selectedSubTab == index,
+                        onClick = { selectedSubTab = index },
+                        modifier = Modifier.testTag("milk_tab_${label.lowercase().replace(" ", "_")}")
+                    ) {
+                        Text(label, maxLines = 1)
                     }
                 }
+            }
 
-                when (selectedSubTab) {
-                    0 -> DailyMilkEntrySection(
-                        cattle = data.cattle,
-                        records = data.milkRecords,
-                        onAddMilk = {
-                            if (data.cattle.isEmpty()) {
-                                selectedSubTab = 1
-                                editingCattle = null
-                                showCattleSheet = true
-                            } else {
-                                editingMilkRecord = null
-                                showMilkSheet = true
-                            }
-                        },
-                        onEditRecord = {
-                            editingMilkRecord = it
-                            showMilkSheet = true
-                        },
-                        onDeleteRecord = { deletingMilkRecord = it }
-                    )
-                    1 -> CattleHerdSection(
-                        cattle = data.cattle,
-                        onAddCattle = {
-                            editingCattle = null
-                            showCattleSheet = true
-                        },
-                        onEditCattle = {
-                            editingCattle = it
-                            showCattleSheet = true
-                        },
-                        onToggleActive = { animal ->
-                            onSaveCattle(animal.copy(isActive = !animal.isActive))
-                        },
-                        onDeleteCattle = { deletingCattle = it }
-                    )
-                    2 -> MilkAnalyticsSection(
-                        cattle = data.cattle,
-                        records = data.milkRecords
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = openLogMilkFlow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("milk_header_log_milk_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Log Milk", maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = openAddCattleFlow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("milk_header_add_cattle_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Cattle", maxLines = 1)
                 }
             }
+
+            when (selectedSubTab) {
+                0 -> DailyMilkEntrySection(
+                    cattle = data.cattle,
+                    records = data.milkRecords,
+                    onAddMilk = openLogMilkFlow,
+                    onEditRecord = {
+                        editingMilkRecord = it
+                        showMilkSheet = true
+                    },
+                    onDeleteRecord = { deletingMilkRecord = it }
+                )
+                1 -> CattleHerdSection(
+                    cattle = data.cattle,
+                    onAddCattle = openAddCattleFlow,
+                    onEditCattle = {
+                        editingCattle = it
+                        showCattleSheet = true
+                    },
+                    onToggleActive = { animal ->
+                        onSaveCattle(animal.copy(isActive = !animal.isActive))
+                    },
+                    onDeleteCattle = { deletingCattle = it }
+                )
+                2 -> MilkAnalyticsSection(
+                    cattle = data.cattle,
+                    records = data.milkRecords
+                )
+            }
         }
+
+        FloatingActionButton(
+            onClick = {
+                if (selectedSubTab == 1) openAddCattleFlow() else openLogMilkFlow()
+            },
+            containerColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag(if (selectedSubTab == 1) "add_cattle_fab" else "add_milk_record_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = if (selectedSubTab == 1) "Register cattle" else "Log milk yield"
+            )
+        }
+    }
+
+    if (showNoCattlePrompt) {
+        AlertDialog(
+            onDismissRequest = { showNoCattlePrompt = false },
+            icon = { Icon(Icons.Rounded.Pets, contentDescription = null) },
+            title = { Text("Register Cattle First") },
+            text = { Text("Add at least one cow or buffalo to your herd before logging daily milk production.") },
+            confirmButton = {
+                Button(onClick = {
+                    showNoCattlePrompt = false
+                    selectedSubTab = 1
+                    openAddCattleFlow()
+                }) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Cattle")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoCattlePrompt = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showCattleSheet) {
@@ -718,7 +752,7 @@ private fun MilkAnalyticsSection(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.TrendingDown,
+                            imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error
                         )

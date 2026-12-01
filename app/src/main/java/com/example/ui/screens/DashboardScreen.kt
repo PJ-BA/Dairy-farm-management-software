@@ -23,16 +23,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.TrendingDown
-import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Badge
@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.FeedingSchedule
+import com.example.data.model.StaffProfile
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.MilkTrendChart
 import com.example.ui.components.SectionHeader
@@ -89,17 +90,25 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     data: DairyDashboardData,
-    onNavigateTab: (Int) -> Unit,
+    activeProfile: StaffProfile,
+    onSwitchProfile: () -> Unit,
+    onOpenMilkTab: () -> Unit,
+    onOpenFeedingTab: () -> Unit,
+    onOpenFinanceTab: () -> Unit,
     onQuickLogMilk: () -> Unit,
     onQuickAddCattle: () -> Unit,
-    onQuickLogTransaction: () -> Unit,
+    onQuickAddReminder: () -> Unit,
+    onQuickAddFeed: () -> Unit,
+    onQuickLogIncome: () -> Unit,
+    onQuickLogExpense: () -> Unit,
     onQuickCompleteSchedule: (FeedingSchedule) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeRole = activeProfile.farmRole
     val today = remember { FarmAnalytics.todayDateStr() }
     val nowTime = remember { FarmAnalytics.currentTimeStr() }
     val monthPrefix = remember(today) { today.take(7) }
-    val currency = data.profile?.currencySymbol ?: "$"
+    val currency = data.profile?.currencySymbol ?: "₹"
     val farmName = data.profile?.farmName?.ifBlank { "My Dairy Farm" } ?: "My Dairy Farm"
 
     val todayMilkRecords = remember(data.milkRecords, today) {
@@ -140,14 +149,19 @@ fun DashboardScreen(
     val monthExpense = remember(monthTx) { monthTx.filter { it.type == "Expense" }.sumOf { it.amount } }
     val monthProfit = monthIncome - monthExpense
 
-    val alerts = remember(data) {
+    val alerts = remember(data, activeRole) {
         FarmAnalytics.buildAlerts(
             profile = data.profile,
             schedules = data.feedingSchedules,
             feedItems = data.feedItems,
             cattle = data.cattle,
             milkRecords = data.milkRecords
-        )
+        ).filter { alert ->
+            when (alert.category) {
+                AlertCategory.MILK_DROP -> activeRole.canAccessMilk
+                AlertCategory.FEEDING, AlertCategory.LOW_STOCK -> activeRole.canAccessFeeding
+            }
+        }
     }
 
     var showAlertsSheet by remember { mutableStateOf(false) }
@@ -195,24 +209,32 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            color = Color.Black.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(50)
+                            onClick = onSwitchProfile,
+                            color = Color.Black.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.testTag("dashboard_switch_profile_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CloudDone,
-                                    contentDescription = "Synced",
+                                    imageVector = roleIcon(activeRole),
+                                    contentDescription = activeRole.title,
                                     tint = Color(0xFFA7F3D0),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "Cloud & Offline Ready",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "${activeProfile.name.ifBlank { activeRole.title }} • Switch",
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = Color.White
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapHoriz,
+                                    contentDescription = "Switch staff profile",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -264,7 +286,12 @@ fun DashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${data.cattle.count { it.isActive }} active cattle • ${data.feedItems.size} feed items tracked",
+                            text = when {
+                                activeRole.canManageFarmSettings -> "${data.cattle.count { it.isActive }} active cattle • ${data.feedItems.size} feed items tracked"
+                                activeRole.canAccessMilk -> "Milk & Herd Role • ${data.cattle.count { it.isActive }} active cattle"
+                                activeRole.canAccessFeeding -> "Feeding & Stock Role • ${data.feedItems.size} feed items"
+                                else -> "Farm Auditor Role • ${monthTx.size} entries this month"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -272,51 +299,77 @@ fun DashboardScreen(
                 }
             }
 
-            // 2. Quick Actions Strip
+            // 2. Role-Scoped Quick Actions Strip
             item {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    item {
-                        QuickActionPill(
-                            icon = Icons.Rounded.WaterDrop,
-                            label = "Log Milk",
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            testTag = "quick_log_milk",
-                            onClick = onQuickLogMilk
-                        )
+                    if (activeRole.canAccessMilk) {
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.Add,
+                                label = "Log Milk",
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                testTag = "quick_log_milk",
+                                onClick = onQuickLogMilk
+                            )
+                        }
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.Pets,
+                                label = "Add Cattle",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                testTag = "quick_add_cattle",
+                                onClick = onQuickAddCattle
+                            )
+                        }
                     }
-                    item {
-                        QuickActionPill(
-                            icon = Icons.Rounded.Pets,
-                            label = "Add Cattle",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            testTag = "quick_add_cattle",
-                            onClick = onQuickAddCattle
-                        )
+                    if (activeRole.canAccessFeeding) {
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.Schedule,
+                                label = "Add Reminder",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                testTag = "quick_add_reminder",
+                                onClick = onQuickAddReminder
+                            )
+                        }
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.Restaurant,
+                                label = "Add Feed",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                testTag = "quick_add_feed",
+                                onClick = onQuickAddFeed
+                            )
+                        }
                     }
-                    item {
-                        QuickActionPill(
-                            icon = Icons.Rounded.Restaurant,
-                            label = "Feeding",
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            testTag = "quick_open_feeding",
-                            onClick = { onNavigateTab(2) }
-                        )
-                    }
-                    item {
-                        QuickActionPill(
-                            icon = Icons.Rounded.Add,
-                            label = "Transaction",
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            testTag = "quick_add_tx",
-                            onClick = onQuickLogTransaction
-                        )
+                    if (activeRole.canAccessFinance) {
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.Add,
+                                label = "Add Income",
+                                containerColor = ProfitGreen,
+                                contentColor = Color.White,
+                                testTag = "quick_add_income",
+                                onClick = onQuickLogIncome
+                            )
+                        }
+                        item {
+                            QuickActionPill(
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                label = "Add Expense",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                testTag = "quick_add_expense",
+                                onClick = onQuickLogExpense
+                            )
+                        }
                     }
                 }
             }
@@ -369,162 +422,168 @@ fun DashboardScreen(
                 }
             }
 
-            // 4. Milk Production Overview
-            item {
-                SectionHeader(
-                    title = "Milk Production",
-                    actionLabel = "Details",
-                    onActionClick = { onNavigateTab(1) }
-                )
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    KpiMetricCard(
-                        title = "Today's Yield",
-                        value = "${String.format(Locale.US, "%.1f", todayMilkTotal)} L",
-                        subtitle = "AM ${String.format(Locale.US, "%.1f", todayMorning)}L • PM ${String.format(Locale.US, "%.1f", todayEvening)}L",
-                        icon = Icons.Rounded.WaterDrop,
-                        accentColor = EmeraldDeep,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateTab(1) }
-                    )
-                    KpiMetricCard(
-                        title = "Monthly Output",
-                        value = "${String.format(Locale.US, "%.1f", monthMilkTotal)} L",
-                        subtitle = "${data.cattle.count { it.isActive }} active cattle",
-                        icon = Icons.Rounded.Pets,
-                        accentColor = SagePrimary,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateTab(1) }
+            // 4. Milk Production Overview (Admin & Cattle Handler)
+            if (activeRole.canAccessMilk) {
+                item {
+                    SectionHeader(
+                        title = "Milk Production",
+                        actionLabel = "Details",
+                        onActionClick = onOpenMilkTab
                     )
                 }
-            }
-            item {
-                MilkTrendChart(points = milk7DaySeries)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        KpiMetricCard(
+                            title = "Today's Yield",
+                            value = "${String.format(Locale.US, "%.1f", todayMilkTotal)} L",
+                            subtitle = "AM ${String.format(Locale.US, "%.1f", todayMorning)}L • PM ${String.format(Locale.US, "%.1f", todayEvening)}L",
+                            icon = Icons.Rounded.WaterDrop,
+                            accentColor = EmeraldDeep,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenMilkTab
+                        )
+                        KpiMetricCard(
+                            title = "Monthly Output",
+                            value = "${String.format(Locale.US, "%.1f", monthMilkTotal)} L",
+                            subtitle = "${data.cattle.count { it.isActive }} active cattle",
+                            icon = Icons.Rounded.Pets,
+                            accentColor = SagePrimary,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenMilkTab
+                        )
+                    }
+                }
+                item {
+                    MilkTrendChart(points = milk7DaySeries)
+                }
             }
 
-            // 5. Feeding Overview
-            item {
-                SectionHeader(
-                    title = "Feeding & Inventory",
-                    actionLabel = "Manage",
-                    onActionClick = { onNavigateTab(2) }
-                )
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    KpiMetricCard(
-                        title = "Today's Schedules",
-                        value = "$completedTodayCount / ${activeSchedules.size}",
-                        subtitle = "${pendingSchedules.size} pending today",
-                        icon = Icons.Rounded.Schedule,
-                        accentColor = AmberWarm,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateTab(2) }
-                    )
-                    KpiMetricCard(
-                        title = "Feed Stock (kg)",
-                        value = "${String.format(Locale.US, "%.0f", totalFeedStockKg)} kg",
-                        subtitle = if (lowStockFeeds.isEmpty()) "All stocks healthy" else "${lowStockFeeds.size} low stock alert(s)",
-                        icon = Icons.Rounded.Restaurant,
-                        accentColor = if (lowStockFeeds.isEmpty()) ProfitGreen else LossCrimson,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateTab(2) }
+            // 5. Feeding Overview (Admin & Inventory Manager)
+            if (activeRole.canAccessFeeding) {
+                item {
+                    SectionHeader(
+                        title = "Feeding & Inventory",
+                        actionLabel = "Manage",
+                        onActionClick = onOpenFeedingTab
                     )
                 }
-            }
-            if (pendingSchedules.isNotEmpty()) {
                 item {
-                    val nextSchedule = pendingSchedules.first()
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        KpiMetricCard(
+                            title = "Today's Schedules",
+                            value = "$completedTodayCount / ${activeSchedules.size}",
+                            subtitle = "${pendingSchedules.size} pending today",
+                            icon = Icons.Rounded.Schedule,
+                            accentColor = AmberWarm,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenFeedingTab
+                        )
+                        KpiMetricCard(
+                            title = "Feed Stock (kg)",
+                            value = "${String.format(Locale.US, "%.0f", totalFeedStockKg)} kg",
+                            subtitle = if (lowStockFeeds.isEmpty()) "All stocks healthy" else "${lowStockFeeds.size} low stock alert(s)",
+                            icon = Icons.Rounded.Restaurant,
+                            accentColor = if (lowStockFeeds.isEmpty()) ProfitGreen else LossCrimson,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenFeedingTab
+                        )
+                    }
+                }
+                if (pendingSchedules.isNotEmpty()) {
+                    item {
+                        val nextSchedule = pendingSchedules.first()
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Next: ${nextSchedule.title} (${nextSchedule.feedingTime})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${nextSchedule.quantity} ${nextSchedule.unit} ${nextSchedule.feedName} • ${nextSchedule.targetGroup}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onQuickCompleteSchedule(nextSchedule) },
-                                modifier = Modifier.testTag("dashboard_complete_schedule_button")
-                            ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Fed")
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Next: ${nextSchedule.title} (${nextSchedule.feedingTime})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${nextSchedule.quantity} ${nextSchedule.unit} ${nextSchedule.feedName} • ${nextSchedule.targetGroup}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { onQuickCompleteSchedule(nextSchedule) },
+                                    modifier = Modifier.testTag("dashboard_complete_schedule_button")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Fed")
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 6. Financial Overview
-            item {
-                SectionHeader(
-                    title = "Financial Performance",
-                    actionLabel = "Ledger",
-                    onActionClick = { onNavigateTab(3) }
-                )
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        KpiMetricCard(
-                            title = "Today's Cashflow",
-                            value = "+$currency${String.format(Locale.US, "%.0f", todayIncome)}",
-                            subtitle = "Expenses: -$currency${String.format(Locale.US, "%.0f", todayExpense)}",
-                            icon = Icons.Rounded.AccountBalanceWallet,
-                            accentColor = ProfitGreen,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onNavigateTab(3) }
-                        )
-                        KpiMetricCard(
-                            title = "Monthly Net P&L",
-                            value = "${if (monthProfit >= 0) "+" else "-"}$currency${String.format(Locale.US, "%.0f", kotlin.math.abs(monthProfit))}",
-                            subtitle = "In $currency${String.format(Locale.US, "%.0f", monthIncome)} • Out $currency${String.format(Locale.US, "%.0f", monthExpense)}",
-                            icon = if (monthProfit >= 0) Icons.Rounded.TrendingUp else Icons.Rounded.TrendingDown,
-                            accentColor = if (monthProfit >= 0) ProfitGreen else LossCrimson,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onNavigateTab(3) }
-                        )
+            // 6. Financial Overview (Admin & Auditor)
+            if (activeRole.canAccessFinance) {
+                item {
+                    SectionHeader(
+                        title = "Financial Performance",
+                        actionLabel = "Ledger",
+                        onActionClick = onOpenFinanceTab
+                    )
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiMetricCard(
+                                title = "Today's Cashflow",
+                                value = "+$currency${String.format(Locale.US, "%.0f", todayIncome)}",
+                                subtitle = "Expenses: -$currency${String.format(Locale.US, "%.0f", todayExpense)}",
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                accentColor = ProfitGreen,
+                                modifier = Modifier.weight(1f),
+                                onClick = onOpenFinanceTab
+                            )
+                            KpiMetricCard(
+                                title = "Monthly Net P&L",
+                                value = "${if (monthProfit >= 0) "+" else "-"}$currency${String.format(Locale.US, "%.0f", kotlin.math.abs(monthProfit))}",
+                                subtitle = "In $currency${String.format(Locale.US, "%.0f", monthIncome)} • Out $currency${String.format(Locale.US, "%.0f", monthExpense)}",
+                                icon = if (monthProfit >= 0) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.TrendingDown,
+                                accentColor = if (monthProfit >= 0) ProfitGreen else LossCrimson,
+                                modifier = Modifier.weight(1f),
+                                onClick = onOpenFinanceTab
+                            )
+                        }
                     }
                 }
             }
@@ -561,8 +620,8 @@ fun DashboardScreen(
                                 onClick = {
                                     showAlertsSheet = false
                                     when (alert.category) {
-                                        AlertCategory.FEEDING, AlertCategory.LOW_STOCK -> onNavigateTab(2)
-                                        AlertCategory.MILK_DROP -> onNavigateTab(1)
+                                        AlertCategory.FEEDING, AlertCategory.LOW_STOCK -> onOpenFeedingTab()
+                                        AlertCategory.MILK_DROP -> onOpenMilkTab()
                                     }
                                 }
                             )
@@ -631,7 +690,7 @@ private fun AlertRowCard(alert: FarmAlertItem, onClick: () -> Unit) {
                 imageVector = when (alert.category) {
                     AlertCategory.FEEDING -> Icons.Rounded.Schedule
                     AlertCategory.LOW_STOCK -> Icons.Rounded.WarningAmber
-                    AlertCategory.MILK_DROP -> Icons.Rounded.TrendingDown
+                    AlertCategory.MILK_DROP -> Icons.AutoMirrored.Rounded.TrendingDown
                 },
                 contentDescription = null,
                 tint = fgColor

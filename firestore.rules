@@ -125,6 +125,13 @@ service cloud.firestore {
              data.paymentMethod in ['Cash', 'UPI', 'Bank Transfer', 'Card'];
     }
 
+    function isValidStaffProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.role in ['ADMIN', 'CATTLE_HANDLER', 'INVENTORY_MANAGER', 'AUDITOR'] &&
+             data.pinCode is string && data.pinCode.size() <= 12;
+    }
+
     // --- COLLECTION RULES ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -159,6 +166,36 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Role-Based Staff Profiles
+      match /staffProfiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'role', 'pinCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'role', 'pinCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidStaffProfile(incoming(), userId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidStaffProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'role', 'pinCode', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
 
       // Cattle
       match /cattle/{cattleId} {

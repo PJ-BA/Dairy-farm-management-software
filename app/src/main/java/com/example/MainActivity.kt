@@ -10,26 +10,36 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -39,6 +49,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,21 +66,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.auth.GoogleAuthHelper
+import com.example.data.model.FarmRole
+import com.example.data.model.StaffProfile
 import com.example.notifications.FeedingReminderManager
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FeedingScreen
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MilkScreen
+import com.example.ui.screens.ProfilePickerScreen
 import com.example.ui.screens.ReportsBottomSheet
+import com.example.ui.screens.RoleSwitchModalSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.roleAccent
+import com.example.ui.screens.roleIcon
 import com.example.ui.state.FarmAnalytics
 import com.example.ui.theme.DairyLedgerTheme
 import com.example.ui.viewmodel.DairyDashboardData
@@ -106,20 +125,37 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private enum class FarmTab { HOME, MILK, FEEDING, FINANCE, SETTINGS }
+
 private data class NavDestination(
+    val tab: FarmTab,
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
 )
 
-private val FARM_DESTINATIONS = listOf(
-    NavDestination("Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    NavDestination("Milk", Icons.Rounded.WaterDrop, Icons.Outlined.WaterDrop, "nav_milk"),
-    NavDestination("Feeding", Icons.Rounded.Restaurant, Icons.Outlined.Restaurant, "nav_feeding"),
-    NavDestination("Finance", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_finance"),
-    NavDestination("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
-)
+private fun destinationsForRole(role: FarmRole): List<NavDestination> = buildList {
+    add(NavDestination(FarmTab.HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"))
+    if (role.canAccessMilk) {
+        add(NavDestination(FarmTab.MILK, "Milk", Icons.Rounded.WaterDrop, Icons.Outlined.WaterDrop, "nav_milk"))
+    }
+    if (role.canAccessFeeding) {
+        add(NavDestination(FarmTab.FEEDING, "Feeding", Icons.Rounded.Restaurant, Icons.Outlined.Restaurant, "nav_feeding"))
+    }
+    if (role.canAccessFinance) {
+        add(NavDestination(FarmTab.FINANCE, "Finance", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_finance"))
+    }
+    add(
+        NavDestination(
+            tab = FarmTab.SETTINGS,
+            label = if (role.canManageFarmSettings) "Settings" else "Profile",
+            selectedIcon = if (role.canManageFarmSettings) Icons.Rounded.Settings else Icons.Rounded.Person,
+            unselectedIcon = if (role.canManageFarmSettings) Icons.Outlined.Settings else Icons.Outlined.Person,
+            testTag = "nav_settings"
+        )
+    )
+}
 
 @Composable
 fun DairyAppNavigation(auth: FirebaseAuth = Firebase.auth) {
@@ -178,6 +214,7 @@ private fun AuthenticatedDairyShell(
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -186,139 +223,296 @@ private fun AuthenticatedDairyShell(
         }
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var activeTab by rememberSaveable { mutableStateOf(FarmTab.HOME) }
     var milkSubTab by rememberSaveable { mutableIntStateOf(0) }
     var addMilkTrigger by rememberSaveable { mutableIntStateOf(0) }
     var addCattleTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var feedingSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var addScheduleTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var addFeedTrigger by rememberSaveable { mutableIntStateOf(0) }
     var addTxTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var addTxType by rememberSaveable { mutableStateOf("Income") }
     var showReportsSheet by remember { mutableStateOf(false) }
+    var showSwitchProfileSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectedTab != 0) {
-        selectedTab = 0
+    LaunchedEffect(activeProfile?.id) {
+        activeTab = FarmTab.HOME
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+    when (val state = uiState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = "Loading your farm ledger...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        is UiState.Error -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Unable to sync farm records",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(onClick = { activeTab = FarmTab.HOME }) {
+                        Text("Retry")
+                    }
+                }
+            }
+        }
+        is UiState.Success -> {
+            val data: DairyDashboardData = state.data
+            val selectedProfile = activeProfile
 
-        val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
-            when (val state = uiState) {
-                is UiState.Loading -> {
-                    Box(modifier = contentModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = "Loading your farm ledger...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (selectedProfile == null) {
+                ProfilePickerScreen(
+                    farmName = data.profile?.farmName ?: "${userName.ifBlank { "Dairy" }}'s Farm",
+                    userEmail = userEmail,
+                    profiles = data.staffProfiles,
+                    onSelectProfile = { chosen ->
+                        activeTab = FarmTab.HOME
+                        viewModel.selectProfile(chosen.id)
+                    }
+                )
+            } else {
+                val activeRole = selectedProfile.farmRole
+                val destinations = remember(activeRole) { destinationsForRole(activeRole) }
+
+                BackHandler(enabled = activeTab != FarmTab.HOME) {
+                    activeTab = FarmTab.HOME
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 600.dp
+
+                    val topRoleBar: @Composable () -> Unit = {
+                        ActiveRoleTopBar(
+                            farmName = data.profile?.farmName?.ifBlank { "DairyLedger" } ?: "DairyLedger",
+                            activeProfile = selectedProfile,
+                            onSwitchClick = { showSwitchProfileSheet = true }
+                        )
+                    }
+
+                    val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
+                        when (activeTab) {
+                            FarmTab.HOME -> DashboardScreen(
+                                data = data,
+                                activeProfile = selectedProfile,
+                                onSwitchProfile = { showSwitchProfileSheet = true },
+                                onOpenMilkTab = {
+                                    if (activeRole.canAccessMilk) activeTab = FarmTab.MILK
+                                },
+                                onOpenFeedingTab = {
+                                    if (activeRole.canAccessFeeding) activeTab = FarmTab.FEEDING
+                                },
+                                onOpenFinanceTab = {
+                                    if (activeRole.canAccessFinance) activeTab = FarmTab.FINANCE
+                                },
+                                onQuickLogMilk = {
+                                    if (activeRole.canAccessMilk) {
+                                        milkSubTab = 0
+                                        activeTab = FarmTab.MILK
+                                        addMilkTrigger++
+                                    }
+                                },
+                                onQuickAddCattle = {
+                                    if (activeRole.canAccessMilk) {
+                                        milkSubTab = 1
+                                        activeTab = FarmTab.MILK
+                                        addCattleTrigger++
+                                    }
+                                },
+                                onQuickAddReminder = {
+                                    if (activeRole.canAccessFeeding) {
+                                        feedingSubTab = 0
+                                        activeTab = FarmTab.FEEDING
+                                        addScheduleTrigger++
+                                    }
+                                },
+                                onQuickAddFeed = {
+                                    if (activeRole.canAccessFeeding) {
+                                        feedingSubTab = 1
+                                        activeTab = FarmTab.FEEDING
+                                        addFeedTrigger++
+                                    }
+                                },
+                                onQuickLogIncome = {
+                                    if (activeRole.canAccessFinance) {
+                                        addTxType = "Income"
+                                        activeTab = FarmTab.FINANCE
+                                        addTxTrigger++
+                                    }
+                                },
+                                onQuickLogExpense = {
+                                    if (activeRole.canAccessFinance) {
+                                        addTxType = "Expense"
+                                        activeTab = FarmTab.FINANCE
+                                        addTxTrigger++
+                                    }
+                                },
+                                onQuickCompleteSchedule = { schedule ->
+                                    val feed = data.feedItems.firstOrNull { it.id == schedule.feedId }
+                                    if (feed != null) {
+                                        viewModel.completeFeedingActivity(
+                                            schedule = schedule,
+                                            feedItem = feed,
+                                            quantityConsumed = schedule.quantity,
+                                            date = FarmAnalytics.todayDateStr(),
+                                            time = FarmAnalytics.currentTimeStr(),
+                                            notes = "Logged from Dashboard"
+                                        )
+                                    } else if (activeRole.canAccessFeeding) {
+                                        activeTab = FarmTab.FEEDING
+                                    }
+                                },
+                                modifier = contentModifier
+                            )
+                            FarmTab.MILK -> if (activeRole.canAccessMilk) {
+                                MilkScreen(
+                                    data = data,
+                                    initialSubTab = milkSubTab,
+                                    openAddMilkTrigger = addMilkTrigger,
+                                    openAddCattleTrigger = addCattleTrigger,
+                                    onSaveCattle = viewModel::saveCattle,
+                                    onDeleteCattle = viewModel::deleteCattle,
+                                    onSaveMilkRecord = viewModel::saveMilkRecord,
+                                    onDeleteMilkRecord = viewModel::deleteMilkRecord,
+                                    modifier = contentModifier
+                                )
+                            } else {
+                                activeTab = FarmTab.HOME
+                            }
+                            FarmTab.FEEDING -> if (activeRole.canAccessFeeding) {
+                                FeedingScreen(
+                                    data = data,
+                                    initialSubTab = feedingSubTab,
+                                    openAddScheduleTrigger = addScheduleTrigger,
+                                    openAddFeedTrigger = addFeedTrigger,
+                                    onSaveFeedItem = viewModel::saveFeedItem,
+                                    onRestockFeedItem = viewModel::restockFeedItem,
+                                    onDeleteFeedItem = viewModel::deleteFeedItem,
+                                    onSaveSchedule = viewModel::saveFeedingSchedule,
+                                    onDeleteSchedule = viewModel::deleteFeedingSchedule,
+                                    onCompleteFeeding = viewModel::completeFeedingActivity,
+                                    onMarkMissed = viewModel::markFeedingMissed,
+                                    modifier = contentModifier
+                                )
+                            } else {
+                                activeTab = FarmTab.HOME
+                            }
+                            FarmTab.FINANCE -> if (activeRole.canAccessFinance) {
+                                FinanceScreen(
+                                    data = data,
+                                    openAddTxTrigger = addTxTrigger,
+                                    openAddTxType = addTxType,
+                                    onSaveTransaction = viewModel::saveTransaction,
+                                    onDeleteTransaction = viewModel::deleteTransaction,
+                                    onOpenReports = { showReportsSheet = true },
+                                    modifier = contentModifier
+                                )
+                            } else {
+                                activeTab = FarmTab.HOME
+                            }
+                            FarmTab.SETTINGS -> SettingsScreen(
+                                data = data,
+                                activeProfile = selectedProfile,
+                                userEmail = userEmail,
+                                userName = userName,
+                                onSwitchProfile = { showSwitchProfileSheet = true },
+                                onSaveStaffProfile = viewModel::saveStaffProfile,
+                                onSaveProfile = viewModel::updateProfile,
+                                onOpenReports = { showReportsSheet = true },
+                                modifier = contentModifier
                             )
                         }
                     }
-                }
-                is UiState.Error -> {
-                    Box(
-                        modifier = contentModifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Unable to sync farm records",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center
-                            )
-                            Button(onClick = { selectedTab = 0 }) {
-                                Text("Retry")
+
+                    if (useRail) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                windowInsets = WindowInsets.safeDrawing
+                            ) {
+                                destinations.forEach { dest ->
+                                    NavigationRailItem(
+                                        selected = activeTab == dest.tab,
+                                        onClick = { activeTab = dest.tab },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (activeTab == dest.tab) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = dest.label
+                                            )
+                                        },
+                                        label = { Text(dest.label) },
+                                        modifier = Modifier.testTag(dest.testTag)
+                                    )
+                                }
+                            }
+                            Scaffold(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                topBar = topRoleBar,
+                                snackbarHost = { SnackbarHost(snackbarHostState) },
+                                contentWindowInsets = WindowInsets.statusBars
+                            ) { innerPadding ->
+                                mainContent(Modifier.padding(innerPadding))
                             }
                         }
-                    }
-                }
-                is UiState.Success -> {
-                    val data: DairyDashboardData = state.data
-                    when (selectedTab) {
-                        0 -> DashboardScreen(
-                            data = data,
-                            onNavigateTab = { selectedTab = it },
-                            onQuickLogMilk = {
-                                milkSubTab = 0
-                                selectedTab = 1
-                                addMilkTrigger++
-                            },
-                            onQuickAddCattle = {
-                                milkSubTab = 1
-                                selectedTab = 1
-                                addCattleTrigger++
-                            },
-                            onQuickLogTransaction = {
-                                selectedTab = 3
-                                addTxTrigger++
-                            },
-                            onQuickCompleteSchedule = { schedule ->
-                                val feed = data.feedItems.firstOrNull { it.id == schedule.feedId }
-                                if (feed != null) {
-                                    viewModel.completeFeedingActivity(
-                                        schedule = schedule,
-                                        feedItem = feed,
-                                        quantityConsumed = schedule.quantity,
-                                        date = FarmAnalytics.todayDateStr(),
-                                        time = FarmAnalytics.currentTimeStr(),
-                                        notes = "Logged from Dashboard"
-                                    )
-                                } else {
-                                    selectedTab = 2
+                    } else {
+                        Scaffold(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            topBar = topRoleBar,
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            contentWindowInsets = WindowInsets.statusBars,
+                            bottomBar = {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    windowInsets = WindowInsets.navigationBars
+                                ) {
+                                    destinations.forEach { dest ->
+                                        NavigationBarItem(
+                                            selected = activeTab == dest.tab,
+                                            onClick = { activeTab = dest.tab },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (activeTab == dest.tab) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = dest.label
+                                                )
+                                            },
+                                            label = { Text(dest.label, maxLines = 1) },
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
                                 }
-                            },
-                            modifier = contentModifier
-                        )
-                        1 -> MilkScreen(
-                            data = data,
-                            initialSubTab = milkSubTab,
-                            openAddMilkTrigger = addMilkTrigger,
-                            openAddCattleTrigger = addCattleTrigger,
-                            onSaveCattle = viewModel::saveCattle,
-                            onDeleteCattle = viewModel::deleteCattle,
-                            onSaveMilkRecord = viewModel::saveMilkRecord,
-                            onDeleteMilkRecord = viewModel::deleteMilkRecord,
-                            modifier = contentModifier
-                        )
-                        2 -> FeedingScreen(
-                            data = data,
-                            onSaveFeedItem = viewModel::saveFeedItem,
-                            onRestockFeedItem = viewModel::restockFeedItem,
-                            onDeleteFeedItem = viewModel::deleteFeedItem,
-                            onSaveSchedule = viewModel::saveFeedingSchedule,
-                            onDeleteSchedule = viewModel::deleteFeedingSchedule,
-                            onCompleteFeeding = viewModel::completeFeedingActivity,
-                            onMarkMissed = viewModel::markFeedingMissed,
-                            modifier = contentModifier
-                        )
-                        3 -> FinanceScreen(
-                            data = data,
-                            openAddTxTrigger = addTxTrigger,
-                            onSaveTransaction = viewModel::saveTransaction,
-                            onDeleteTransaction = viewModel::deleteTransaction,
-                            onOpenReports = { showReportsSheet = true },
-                            modifier = contentModifier
-                        )
-                        4 -> SettingsScreen(
-                            data = data,
-                            userEmail = userEmail,
-                            userName = userName,
-                            onSaveProfile = viewModel::updateProfile,
-                            onOpenReports = { showReportsSheet = true },
-                            modifier = contentModifier
-                        )
+                            }
+                        ) { innerPadding ->
+                            mainContent(
+                                Modifier
+                                    .padding(innerPadding)
+                                    .windowInsetsPadding(WindowInsets(0))
+                            )
+                        }
                     }
 
                     if (showReportsSheet) {
@@ -327,72 +521,92 @@ private fun AuthenticatedDairyShell(
                             onDismiss = { showReportsSheet = false }
                         )
                     }
-                }
-            }
-        }
 
-        if (useRail) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    windowInsets = WindowInsets.safeDrawing
-                ) {
-                    FARM_DESTINATIONS.forEachIndexed { index, dest ->
-                        NavigationRailItem(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selectedTab == index) dest.selectedIcon else dest.unselectedIcon,
-                                    contentDescription = dest.label
-                                )
-                            },
-                            label = { Text(dest.label) },
-                            modifier = Modifier.testTag(dest.testTag)
+                    if (showSwitchProfileSheet) {
+                        RoleSwitchModalSheet(
+                            profiles = data.staffProfiles,
+                            activeProfileId = selectedProfile.id,
+                            onDismiss = { showSwitchProfileSheet = false },
+                            onSelectProfile = { chosen ->
+                                activeTab = FarmTab.HOME
+                                viewModel.selectProfile(chosen.id)
+                            }
                         )
                     }
                 }
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    contentWindowInsets = WindowInsets.statusBars
-                ) { innerPadding ->
-                    mainContent(Modifier.padding(innerPadding))
-                }
-            }
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.statusBars,
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        FARM_DESTINATIONS.forEachIndexed { index, dest ->
-                            NavigationBarItem(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == index) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = { Text(dest.label, maxLines = 1) },
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                mainContent(
-                    Modifier
-                        .padding(innerPadding)
-                        .windowInsetsPadding(WindowInsets(0))
-                )
             }
         }
     }
 }
+
+@Composable
+private fun ActiveRoleTopBar(
+    farmName: String,
+    activeProfile: StaffProfile,
+    onSwitchClick: () -> Unit
+) {
+    val role = activeProfile.farmRole
+    val accent = roleAccent(role)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = farmName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Signed in as ${activeProfile.name.ifBlank { role.title }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    onClick = onSwitchClick,
+                    color = accent.copy(alpha = 0.14f),
+                    contentColor = accent,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("topbar_switch_profile_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = roleIcon(role),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Switch",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = "Switch staff profile",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        }
+    }
+}
+

@@ -28,16 +28,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.auth.GoogleAuthHelper
 import com.example.data.model.FarmConstants
+import com.example.data.model.FarmRole
+import com.example.data.model.StaffProfile
 import com.example.data.model.UserProfile
 import com.example.notifications.FeedingReminderManager
 import com.example.ui.viewmodel.DairyDashboardData
@@ -71,8 +80,11 @@ import com.example.util.ReportType
 @Composable
 fun SettingsScreen(
     data: DairyDashboardData,
+    activeProfile: StaffProfile,
     userEmail: String,
     userName: String,
+    onSwitchProfile: () -> Unit,
+    onSaveStaffProfile: (StaffProfile) -> Unit,
     onSaveProfile: (UserProfile) -> Unit,
     onOpenReports: () -> Unit,
     modifier: Modifier = Modifier
@@ -80,6 +92,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
+    val activeRole = activeProfile.farmRole
 
     val profile = data.profile ?: UserProfile(
         displayName = userName,
@@ -93,6 +106,7 @@ fun SettingsScreen(
     var feedingReminders by remember(profile.feedingRemindersEnabled) { mutableStateOf(profile.feedingRemindersEnabled) }
     var lowStockAlerts by remember(profile.lowStockAlertsEnabled) { mutableStateOf(profile.lowStockAlertsEnabled) }
     var dropAlerts by remember(profile.productionDropAlertsEnabled) { mutableStateOf(profile.productionDropAlertsEnabled) }
+    var editingStaffProfile by remember { mutableStateOf<StaffProfile?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -114,12 +128,12 @@ fun SettingsScreen(
         ) {
             item {
                 Text(
-                    text = "Settings & Farm Preferences",
+                    text = if (activeRole.canManageFarmSettings) "Settings & Staff Profiles" else "Staff Profile & Account",
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
 
-            // 1. Account Card
+            // 1. Active Staff Profile & Switcher Card
             item {
                 SettingsCard {
                     Row(
@@ -131,32 +145,57 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .background(roleAccent(activeRole).copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = (userName.firstOrNull() ?: userEmail.firstOrNull() ?: 'D').uppercase(),
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            Icon(
+                                imageVector = roleIcon(activeRole),
+                                contentDescription = activeRole.title,
+                                tint = roleAccent(activeRole),
+                                modifier = Modifier.size(26.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = userName.ifBlank { "Farm Owner" },
-                                style = MaterialTheme.typography.titleMedium
+                                text = activeProfile.name.ifBlank { activeRole.title },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = userEmail.ifBlank { "Google Account" },
+                                text = "${activeRole.title} • ${activeRole.subtitle}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "Google Account: ${userEmail.ifBlank { userName.ifBlank { "Signed in" } }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onSwitchProfile,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("switch_profile_button")
+                        ) {
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Switch Profile")
                         }
                         OutlinedButton(
                             onClick = {
                                 GoogleAuthHelper.signOut(credentialManager, scope)
                             },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            modifier = Modifier.testTag("sign_out_button")
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("sign_out_button")
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -166,156 +205,224 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Farm Configuration
-            item {
-                SettingsCard {
-                    Text("Farm Profile", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = farmName,
-                        onValueChange = { farmName = it },
-                        label = { Text("Dairy Farm Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Currency Symbol", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FarmConstants.CURRENCY_OPTIONS.forEach { sym ->
-                            FilterChip(
-                                selected = currency == sym,
-                                onClick = { currency = sym },
-                                label = { Text(sym) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = milkPriceStr,
-                        onValueChange = { milkPriceStr = it },
-                        label = { Text("Default Milk Price per Litre ($currency)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            onSaveProfile(
-                                profile.copy(
-                                    farmName = farmName.ifBlank { "My Dairy Farm" },
-                                    currencySymbol = currency,
-                                    defaultMilkPrice = (milkPriceStr.toDoubleOrNull() ?: 1.50).coerceAtLeast(0.0),
-                                    feedingRemindersEnabled = feedingReminders,
-                                    lowStockAlertsEnabled = lowStockAlerts,
-                                    productionDropAlertsEnabled = dropAlerts
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("save_farm_settings_button")
-                    ) {
-                        Text("Save Farm Preferences")
-                    }
-                }
-            }
-
-            // 3. Notifications & Alerts
-            item {
-                SettingsCard {
-                    Text("Notifications & Alerts", style = MaterialTheme.typography.titleMedium)
-                    ToggleSettingRow(
-                        title = "Feeding Schedule Reminders",
-                        subtitle = "Notify daily at scheduled cattle feeding times",
-                        checked = feedingReminders,
-                        onCheckedChange = { enabled ->
-                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                !FeedingReminderManager.hasNotificationPermission(context)
-                            ) {
-                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                feedingReminders = enabled
-                                onSaveProfile(profile.copy(feedingRemindersEnabled = enabled))
-                            }
-                        }
-                    )
-                    ToggleSettingRow(
-                        title = "Low Feed Stock Warnings",
-                        subtitle = "Highlight feeds below minimum stock threshold",
-                        checked = lowStockAlerts,
-                        onCheckedChange = { enabled ->
-                            lowStockAlerts = enabled
-                            onSaveProfile(profile.copy(lowStockAlertsEnabled = enabled))
-                        }
-                    )
-                    ToggleSettingRow(
-                        title = "Unusual Milk Drop Alerts",
-                        subtitle = "Alert when an animal drops >= 20% below 7-day average",
-                        checked = dropAlerts,
-                        onCheckedChange = { enabled ->
-                            dropAlerts = enabled
-                            onSaveProfile(profile.copy(productionDropAlertsEnabled = enabled))
-                        }
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                !FeedingReminderManager.hasNotificationPermission(context)
-                            ) {
-                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                FeedingReminderManager.postNotification(
-                                    context,
-                                    999,
-                                    "DairyLedger Test Alert",
-                                    "Feeding reminders are active for ${farmName.ifBlank { "your farm" }}."
-                                )
-                                Toast.makeText(context, "Test notification sent", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Send Test Reminder Notification")
-                    }
-                }
-            }
-
-            // 4. Reports & Data Export
-            item {
-                SettingsCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Description,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+            // 2. Admin-Only Staff Role Names & PIN Management
+            if (activeRole.canManageFarmSettings) {
+                item {
+                    val staffList = data.staffProfiles.ifEmpty { defaultDisplayProfiles() }
+                    SettingsCard {
+                        Text("Staff Roles & Optional PINs", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Customize staff display names or add a PIN lock before switching to Admin, Cattle Handler, Inventory Manager, or Auditor.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Export Farm Reports (PDF / CSV)", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Generate printable PDF statements or spreadsheet CSV files for milk, feeding, and P&L.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        staffList.forEach { staff ->
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = roleIcon(staff.farmRole),
+                                        contentDescription = null,
+                                        tint = roleAccent(staff.farmRole),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = staff.name.ifBlank { staff.farmRole.title },
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                            )
+                                            if (staff.pinCode.isNotBlank()) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = "PIN enabled",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = staff.farmRole.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalButton(onClick = { editingStaffProfile = staff }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Edit")
+                                    }
+                                }
+                            }
                         }
                     }
-                    Button(
-                        onClick = onOpenReports,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("open_reports_sheet_button")
-                    ) {
-                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Report Exporter")
+                }
+
+                // 3. Farm Configuration (Admin only)
+                item {
+                    SettingsCard {
+                        Text("Farm Profile", style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(
+                            value = farmName,
+                            onValueChange = { farmName = it },
+                            label = { Text("Dairy Farm Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("Currency Symbol", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FarmConstants.CURRENCY_OPTIONS.forEach { sym ->
+                                FilterChip(
+                                    selected = currency == sym,
+                                    onClick = { currency = sym },
+                                    label = { Text(sym) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = milkPriceStr,
+                            onValueChange = { milkPriceStr = it },
+                            label = { Text("Default Milk Price per Litre ($currency)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                onSaveProfile(
+                                    profile.copy(
+                                        farmName = farmName.ifBlank { "My Dairy Farm" },
+                                        currencySymbol = currency,
+                                        defaultMilkPrice = (milkPriceStr.toDoubleOrNull() ?: 60.0).coerceAtLeast(0.0),
+                                        feedingRemindersEnabled = feedingReminders,
+                                        lowStockAlertsEnabled = lowStockAlerts,
+                                        productionDropAlertsEnabled = dropAlerts
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("save_farm_settings_button")
+                        ) {
+                            Text("Save Farm Preferences")
+                        }
+                    }
+                }
+
+                // 4. Notifications & Alerts (Admin only)
+                item {
+                    SettingsCard {
+                        Text("Notifications & Alerts", style = MaterialTheme.typography.titleMedium)
+                        ToggleSettingRow(
+                            title = "Feeding Schedule Reminders",
+                            subtitle = "Notify daily at scheduled cattle feeding times",
+                            checked = feedingReminders,
+                            onCheckedChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !FeedingReminderManager.hasNotificationPermission(context)
+                                ) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    feedingReminders = enabled
+                                    onSaveProfile(profile.copy(feedingRemindersEnabled = enabled))
+                                }
+                            }
+                        )
+                        ToggleSettingRow(
+                            title = "Low Feed Stock Warnings",
+                            subtitle = "Highlight feeds below minimum stock threshold",
+                            checked = lowStockAlerts,
+                            onCheckedChange = { enabled ->
+                                lowStockAlerts = enabled
+                                onSaveProfile(profile.copy(lowStockAlertsEnabled = enabled))
+                            }
+                        )
+                        ToggleSettingRow(
+                            title = "Unusual Milk Drop Alerts",
+                            subtitle = "Alert when an animal drops >= 20% below 7-day average",
+                            checked = dropAlerts,
+                            onCheckedChange = { enabled ->
+                                dropAlerts = enabled
+                                onSaveProfile(profile.copy(productionDropAlertsEnabled = enabled))
+                            }
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !FeedingReminderManager.hasNotificationPermission(context)
+                                ) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    FeedingReminderManager.postNotification(
+                                        context,
+                                        999,
+                                        "DairyLedger Test Alert",
+                                        "Feeding reminders are active for ${farmName.ifBlank { "your farm" }}."
+                                    )
+                                    Toast.makeText(context, "Test notification sent", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Send Test Reminder Notification")
+                        }
                     }
                 }
             }
 
-            // 5. Offline Resilience Info
+            // 5. Reports & Data Export (Admin & Auditor)
+            if (activeRole.canManageFarmSettings || activeRole == FarmRole.AUDITOR) {
+                item {
+                    SettingsCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Export Farm Reports (PDF / CSV)", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Generate printable PDF statements or spreadsheet CSV files for milk, feeding, and P&L.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenReports,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_reports_sheet_button")
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Report Exporter")
+                        }
+                    }
+                }
+            }
+
+            // 6. Offline Resilience Info
             item {
                 SettingsCard {
                     Row(
@@ -330,7 +437,7 @@ fun SettingsScreen(
                         Column {
                             Text("Offline Barn Entry & Cloud Sync", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Cloud Firestore persistence is enabled locally. You can log milk yields, feedings, and expenses offline; changes synchronize automatically when connectivity returns.",
+                                text = "Cloud Firestore persistence is enabled locally. You can log entries offline; changes synchronize automatically when connectivity returns.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -340,6 +447,66 @@ fun SettingsScreen(
             }
         }
     }
+
+    editingStaffProfile?.let { target ->
+        EditStaffProfileDialog(
+            staff = target,
+            onDismiss = { editingStaffProfile = null },
+            onSave = { updated ->
+                onSaveStaffProfile(updated)
+                editingStaffProfile = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditStaffProfileDialog(
+    staff: StaffProfile,
+    onDismiss: () -> Unit,
+    onSave: (StaffProfile) -> Unit
+) {
+    var name by remember(staff) { mutableStateOf(staff.name) }
+    var pin by remember(staff) { mutableStateOf(staff.pinCode) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit ${staff.farmRole.title}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(80) },
+                    label = { Text("Profile Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it.filter { ch -> ch.isDigit() }.take(8) },
+                    label = { Text("Optional PIN (leave blank for none)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    staff.copy(
+                        name = name.trim().ifBlank { staff.farmRole.title },
+                        pinCode = pin.trim()
+                    )
+                )
+            }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -389,7 +556,7 @@ fun ReportsBottomSheet(
     val context = LocalContext.current
     var selectedType by remember { mutableStateOf(ReportType.FARM_SUMMARY) }
     val farmName = data.profile?.farmName?.ifBlank { "My Dairy Farm" } ?: "My Dairy Farm"
-    val currency = data.profile?.currencySymbol ?: "$"
+    val currency = data.profile?.currencySymbol ?: "₹"
 
     val createPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")

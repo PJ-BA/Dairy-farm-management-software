@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.base.FirestoreEmulatorTestBase
 import com.example.data.model.Cattle
+import com.example.data.model.FarmRole
 import com.example.data.model.FarmTransaction
 import com.example.data.model.FeedItem
 import com.example.data.model.FeedingSchedule
@@ -134,6 +135,56 @@ class DairyRepositoryRuleTest : FirestoreEmulatorTestBase() {
             }
         }.first { it.id == feedId }
         assertEquals(170.0, updatedFeed.quantity, 0.01)
+    }
+
+    @Test
+    fun staffProfiles_seedsFourRolesAndEnforcesOwnerIsolation() = runBlocking {
+        val aliceUid = signInTestUser(ALICE_EMAIL)
+        val aliceProfileRepo = FarmProfileRepository(firestore, auth)
+
+        val seedRes = withTimeout(TIMEOUT_MS) {
+            aliceProfileRepo.ensureDefaultStaffProfiles()
+        }
+        assertTrue(seedRes.isSuccess)
+
+        val profiles = withTimeout(FLOW_TIMEOUT_MS) {
+            aliceProfileRepo.observeStaffProfiles(aliceUid).first { it.size == 4 }
+        }
+        assertEquals(
+            listOf(
+                FarmRole.ADMIN,
+                FarmRole.CATTLE_HANDLER,
+                FarmRole.INVENTORY_MANAGER,
+                FarmRole.AUDITOR
+            ),
+            profiles.map { it.farmRole }
+        )
+
+        val handler = profiles.first { it.farmRole == FarmRole.CATTLE_HANDLER }
+        val updateRes = withTimeout(TIMEOUT_MS) {
+            aliceProfileRepo.saveStaffProfile(handler.copy(name = "Ramesh (Barn)", pinCode = "1234"))
+        }
+        assertTrue(updateRes.isSuccess)
+
+        val updatedList = withTimeout(FLOW_TIMEOUT_MS) {
+            aliceProfileRepo.observeStaffProfiles(aliceUid).first { list ->
+                list.any { it.id == handler.id && it.name == "Ramesh (Barn)" && it.pinCode == "1234" }
+            }
+        }
+        assertEquals("Ramesh (Barn)", updatedList.first { it.id == handler.id }.name)
+
+        // Cross-user isolation: Bob cannot read Alice's staff profiles
+        signInTestUser(BOB_EMAIL)
+        val bobProfileRepo = FarmProfileRepository(firestore, auth)
+        try {
+            withTimeout(FLOW_TIMEOUT_MS) {
+                bobProfileRepo.observeStaffProfiles(aliceUid).first()
+            }
+            fail("Expected PERMISSION_DENIED for cross-user staff profile observation")
+        } catch (e: Exception) {
+            val fsException = e.unwrapFirestoreException()
+            assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, fsException?.code)
+        }
     }
 
     @Test

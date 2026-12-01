@@ -55,7 +55,6 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -64,6 +63,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +97,9 @@ import java.util.Locale
 @Composable
 fun FeedingScreen(
     data: DairyDashboardData,
+    initialSubTab: Int = 0,
+    openAddScheduleTrigger: Int = 0,
+    openAddFeedTrigger: Int = 0,
     onSaveFeedItem: (FeedItem) -> Unit,
     onRestockFeedItem: (FeedItem, Double, Boolean, Double, String, String) -> Unit,
     onDeleteFeedItem: (String) -> Unit,
@@ -107,7 +110,7 @@ fun FeedingScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var selectedSubTab by remember { mutableIntStateOf(0) }
+    var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var hasNotifPerm by remember { mutableStateOf(FeedingReminderManager.hasNotificationPermission(context)) }
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -124,120 +127,171 @@ fun FeedingScreen(
     var deletingSchedule by remember { mutableStateOf<FeedingSchedule?>(null) }
 
     var completingSchedule by remember { mutableStateOf<FeedingSchedule?>(null) }
+    var showManualLogDialog by remember { mutableStateOf(false) }
 
-    val currency = data.profile?.currencySymbol ?: "$"
+    val currency = data.profile?.currencySymbol ?: "₹"
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            if (selectedSubTab == 0) {
-                FloatingActionButton(
-                    onClick = {
-                        if (data.feedItems.isEmpty()) {
-                            selectedSubTab = 1
-                            editingFeed = null
-                            showFeedSheet = true
-                        } else {
-                            editingSchedule = null
-                            showScheduleSheet = true
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("add_schedule_fab")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add feeding schedule")
-                }
-            } else if (selectedSubTab == 1) {
-                FloatingActionButton(
-                    onClick = {
-                        editingFeed = null
-                        showFeedSheet = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("add_feed_fab")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add feed item")
-                }
-            }
+    val openAddReminderFlow: () -> Unit = {
+        editingSchedule = null
+        showScheduleSheet = true
+    }
+
+    val openAddFeedFlow: () -> Unit = {
+        editingFeed = null
+        showFeedSheet = true
+    }
+
+    LaunchedEffect(openAddScheduleTrigger) {
+        if (openAddScheduleTrigger > 0) {
+            selectedSubTab = 0
+            openAddReminderFlow()
         }
-    ) { innerPadding ->
-        Box(
-            modifier = modifier
+    }
+    LaunchedEffect(openAddFeedTrigger) {
+        if (openAddFeedTrigger > 0) {
+            selectedSubTab = 1
+            openAddFeedFlow()
+        }
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            val tabs = listOf("Schedules", "Feed Stock", "History")
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
             ) {
-                val tabs = listOf("Schedules", "Feed Stock", "History")
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    tabs.forEachIndexed { idx, label ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
-                            selected = selectedSubTab == idx,
-                            onClick = { selectedSubTab = idx }
-                        ) {
-                            Text(label, maxLines = 1)
-                        }
+                tabs.forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                        selected = selectedSubTab == idx,
+                        onClick = { selectedSubTab = idx },
+                        modifier = Modifier.testTag("feeding_tab_${label.lowercase().replace(" ", "_")}")
+                    ) {
+                        Text(label, maxLines = 1)
                     }
                 }
+            }
 
-                when (selectedSubTab) {
-                    0 -> SchedulesSection(
-                        schedules = data.feedingSchedules,
-                        feedItems = data.feedItems,
-                        hasNotificationPermission = hasNotifPerm,
-                        onRequestNotificationPermission = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                        onCreateSchedule = {
-                            if (data.feedItems.isEmpty()) {
-                                selectedSubTab = 1
-                                editingFeed = null
-                                showFeedSheet = true
-                            } else {
-                                editingSchedule = null
-                                showScheduleSheet = true
-                            }
-                        },
-                        onEditSchedule = {
-                            editingSchedule = it
-                            showScheduleSheet = true
-                        },
-                        onToggleSchedule = { s -> onSaveSchedule(s.copy(isActive = !s.isActive)) },
-                        onDeleteSchedule = { deletingSchedule = it },
-                        onLogCompleted = { completingSchedule = it },
-                        onMarkMissed = { s ->
-                            onMarkMissed(s, FarmAnalytics.todayDateStr(), FarmAnalytics.currentTimeStr())
-                        }
-                    )
-                    1 -> FeedStockSection(
-                        feedItems = data.feedItems,
-                        currency = currency,
-                        onAddFeed = {
-                            editingFeed = null
-                            showFeedSheet = true
-                        },
-                        onEditFeed = {
-                            editingFeed = it
-                            showFeedSheet = true
-                        },
-                        onRestock = { restockingFeed = it },
-                        onDeleteFeed = { deletingFeed = it }
-                    )
-                    2 -> FeedingHistorySection(records = data.feedingRecords)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = openAddReminderFlow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("feeding_header_add_reminder_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Reminder", maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = openAddFeedFlow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("feeding_header_add_feed_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Feed Stock", maxLines = 1)
                 }
             }
+
+            when (selectedSubTab) {
+                0 -> SchedulesSection(
+                    schedules = data.feedingSchedules,
+                    feedItems = data.feedItems,
+                    hasNotificationPermission = hasNotifPerm,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onCreateSchedule = openAddReminderFlow,
+                    onAddFeed = {
+                        selectedSubTab = 1
+                        openAddFeedFlow()
+                    },
+                    onEditSchedule = {
+                        editingSchedule = it
+                        showScheduleSheet = true
+                    },
+                    onToggleSchedule = { s -> onSaveSchedule(s.copy(isActive = !s.isActive)) },
+                    onDeleteSchedule = { deletingSchedule = it },
+                    onLogCompleted = { completingSchedule = it },
+                    onMarkMissed = { s ->
+                        onMarkMissed(s, FarmAnalytics.todayDateStr(), FarmAnalytics.currentTimeStr())
+                    }
+                )
+                1 -> FeedStockSection(
+                    feedItems = data.feedItems,
+                    currency = currency,
+                    onAddFeed = openAddFeedFlow,
+                    onEditFeed = {
+                        editingFeed = it
+                        showFeedSheet = true
+                    },
+                    onRestock = { restockingFeed = it },
+                    onDeleteFeed = { deletingFeed = it }
+                )
+                2 -> FeedingHistorySection(
+                    records = data.feedingRecords,
+                    hasFeedItems = data.feedItems.isNotEmpty(),
+                    onLogManualFeeding = {
+                        if (data.feedItems.isEmpty()) openAddFeedFlow() else showManualLogDialog = true
+                    }
+                )
+            }
         }
+
+        FloatingActionButton(
+            onClick = {
+                when (selectedSubTab) {
+                    1 -> openAddFeedFlow()
+                    2 -> if (data.feedItems.isEmpty()) openAddFeedFlow() else showManualLogDialog = true
+                    else -> openAddReminderFlow()
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag(if (selectedSubTab == 1) "add_feed_fab" else "add_schedule_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = when (selectedSubTab) {
+                    1 -> "Add feed stock"
+                    2 -> "Log feeding"
+                    else -> "Add feeding reminder"
+                }
+            )
+        }
+    }
+
+    if (showScheduleSheet) {
+        FeedingScheduleFormSheet(
+            existing = editingSchedule,
+            feedItems = data.feedItems,
+            onQuickAddFeed = openAddFeedFlow,
+            onDismiss = { showScheduleSheet = false },
+            onSave = { sched ->
+                onSaveSchedule(sched)
+                showScheduleSheet = false
+            }
+        )
     }
 
     if (showFeedSheet) {
@@ -252,14 +306,20 @@ fun FeedingScreen(
         )
     }
 
-    if (showScheduleSheet) {
-        FeedingScheduleFormSheet(
-            existing = editingSchedule,
+    if (showManualLogDialog && data.feedItems.isNotEmpty()) {
+        ManualFeedingLogDialog(
             feedItems = data.feedItems,
-            onDismiss = { showScheduleSheet = false },
-            onSave = { sched ->
-                onSaveSchedule(sched)
-                showScheduleSheet = false
+            onDismiss = { showManualLogDialog = false },
+            onConfirm = { feedItem, qtyConsumed, notes ->
+                onCompleteFeeding(
+                    null,
+                    feedItem,
+                    qtyConsumed,
+                    FarmAnalytics.todayDateStr(),
+                    FarmAnalytics.currentTimeStr(),
+                    notes
+                )
+                showManualLogDialog = false
             }
         )
     }
@@ -332,6 +392,7 @@ private fun SchedulesSection(
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onCreateSchedule: () -> Unit,
+    onAddFeed: () -> Unit,
     onEditSchedule: (FeedingSchedule) -> Unit,
     onToggleSchedule: (FeedingSchedule) -> Unit,
     onDeleteSchedule: (FeedingSchedule) -> Unit,
@@ -386,14 +447,14 @@ private fun SchedulesSection(
             item {
                 EmptyFarmState(
                     icon = Icons.Rounded.Schedule,
-                    title = if (feedItems.isEmpty()) "Add Feed Inventory First" else "No Feeding Schedules",
+                    title = if (feedItems.isEmpty()) "No Feeding Reminders Yet" else "No Feeding Schedules",
                     description = if (feedItems.isEmpty()) {
-                        "Add at least one feed item in Feed Stock so you can link schedules and auto-deduct stock."
+                        "Add a feed item first (using + Add Feed Stock above) or tap below to start creating a feeding reminder."
                     } else {
                         "Create daily feeding schedules for milking cows, calves, or buffaloes with automatic reminders."
                     },
-                    actionText = if (feedItems.isEmpty()) "Add Feed Item" else "Create Schedule",
-                    onAction = onCreateSchedule
+                    actionText = if (feedItems.isEmpty()) "Add Feed Stock" else "Create Reminder",
+                    onAction = if (feedItems.isEmpty()) onAddFeed else onCreateSchedule
                 )
             }
         } else {
@@ -656,7 +717,11 @@ private fun FeedStockSection(
 }
 
 @Composable
-private fun FeedingHistorySection(records: List<FeedingRecord>) {
+private fun FeedingHistorySection(
+    records: List<FeedingRecord>,
+    hasFeedItems: Boolean,
+    onLogManualFeeding: () -> Unit
+) {
     val today = remember { FarmAnalytics.todayDateStr() }
     val weekStart = remember { FarmAnalytics.dateDaysAgo(6) }
     val monthPrefix = remember(today) { today.take(7) }
@@ -672,7 +737,7 @@ private fun FeedingHistorySection(records: List<FeedingRecord>) {
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -698,7 +763,9 @@ private fun FeedingHistorySection(records: List<FeedingRecord>) {
                 EmptyFarmState(
                     icon = Icons.Rounded.History,
                     title = "No Feeding History Yet",
-                    description = "Completed and missed feeding activities appear here automatically with deducted stock amounts."
+                    description = "Completed and missed feeding activities appear here automatically with deducted stock amounts.",
+                    actionText = if (hasFeedItems) "Log Feeding Activity" else "Add Feed Stock First",
+                    onAction = onLogManualFeeding
                 )
             }
         } else {
@@ -885,6 +952,7 @@ private fun FeedItemFormSheet(
 private fun FeedingScheduleFormSheet(
     existing: FeedingSchedule?,
     feedItems: List<FeedItem>,
+    onQuickAddFeed: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (FeedingSchedule) -> Unit
 ) {
@@ -910,15 +978,17 @@ private fun FeedingScheduleFormSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (existing == null) "Create Feeding Schedule" else "Edit Schedule",
+                text = if (existing == null) "Add Feeding Reminder" else "Edit Schedule",
                 style = MaterialTheme.typography.headlineSmall
             )
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Schedule Name (e.g. Morning Concentrate)") },
+                label = { Text("Reminder Name (e.g. Morning Concentrate)") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("schedule_title_input")
             )
             OutlinedTextField(
                 value = targetGroup,
@@ -927,32 +997,67 @@ private fun FeedingScheduleFormSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            ExposedDropdownMenuBox(
-                expanded = feedDropdown,
-                onExpandedChange = { feedDropdown = it }
-            ) {
-                OutlinedTextField(
-                    value = selectedFeed?.let { "${it.name} (${String.format(Locale.US, "%.1f", it.quantity)} ${it.unit} avail)" } ?: "Select Feed",
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Feed Item") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = feedDropdown) },
-                    modifier = Modifier
-                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                        .fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = feedDropdown,
-                    onDismissRequest = { feedDropdown = false }
+            if (feedItems.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    feedItems.forEach { item ->
-                        DropdownMenuItem(
-                            text = { Text("${item.name} (${String.format(Locale.US, "%.1f", item.quantity)} ${item.unit})") },
-                            onClick = {
-                                selectedFeed = item
-                                feedDropdown = false
-                            }
-                        )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "No feed items in stock",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "Add a feed item so reminders can deduct stock.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Button(
+                            onClick = onQuickAddFeed,
+                            modifier = Modifier.testTag("schedule_quick_add_feed_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Add Feed")
+                        }
+                    }
+                }
+            } else {
+                ExposedDropdownMenuBox(
+                    expanded = feedDropdown,
+                    onExpandedChange = { feedDropdown = it }
+                ) {
+                    OutlinedTextField(
+                        value = selectedFeed?.let { "${it.name} (${String.format(Locale.US, "%.1f", it.quantity)} ${it.unit} avail)" } ?: "Select Feed",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Feed Item") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = feedDropdown) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = feedDropdown,
+                        onDismissRequest = { feedDropdown = false }
+                    ) {
+                        feedItems.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text("${item.name} (${String.format(Locale.US, "%.1f", item.quantity)} ${item.unit})") },
+                                onClick = {
+                                    selectedFeed = item
+                                    feedDropdown = false
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -966,7 +1071,7 @@ private fun FeedingScheduleFormSheet(
                     modifier = Modifier.weight(1f)
                 )
                 TimePickerField(
-                    label = "Feeding Time",
+                    label = "Reminder Time",
                     timeValue = timeStr,
                     onTimeSelected = { timeStr = it },
                     modifier = Modifier.weight(1f)
@@ -980,7 +1085,7 @@ private fun FeedingScheduleFormSheet(
                     val feed = selectedFeed
                     val qty = qtyStr.toDoubleOrNull()
                     if (title.isBlank() || targetGroup.isBlank() || feed == null || qty == null || qty <= 0.0) {
-                        error = "Please enter title, group, feed item, and quantity > 0."
+                        error = if (feed == null) "Add a feed item first, then enter reminder details." else "Please enter title, group, feed item, and quantity > 0."
                         return@Button
                     }
                     onSave(
@@ -999,12 +1104,98 @@ private fun FeedingScheduleFormSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
+                    .testTag("save_schedule_button")
             ) {
-                Text(if (existing == null) "Save Schedule" else "Update Schedule")
+                Text(if (existing == null) "Save Reminder" else "Update Schedule")
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualFeedingLogDialog(
+    feedItems: List<FeedItem>,
+    onDismiss: () -> Unit,
+    onConfirm: (FeedItem, Double, String) -> Unit
+) {
+    var selectedFeed by remember(feedItems) { mutableStateOf(feedItems.first()) }
+    var feedDropdown by remember { mutableStateOf(false) }
+    var qtyStr by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log Ad-Hoc Feeding") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExposedDropdownMenuBox(
+                    expanded = feedDropdown,
+                    onExpandedChange = { feedDropdown = it }
+                ) {
+                    OutlinedTextField(
+                        value = "${selectedFeed.name} (${String.format(Locale.US, "%.1f", selectedFeed.quantity)} ${selectedFeed.unit})",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Feed Item") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = feedDropdown) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = feedDropdown,
+                        onDismissRequest = { feedDropdown = false }
+                    ) {
+                        feedItems.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text("${item.name} (${String.format(Locale.US, "%.1f", item.quantity)} ${item.unit})") },
+                                onClick = {
+                                    selectedFeed = item
+                                    feedDropdown = false
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = qtyStr,
+                    onValueChange = { qtyStr = it },
+                    label = { Text("Quantity Fed (${selectedFeed.unit})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error != null) {
+                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val qty = qtyStr.toDoubleOrNull()
+                if (qty == null || qty <= 0.0) {
+                    error = "Enter quantity greater than 0."
+                    return@Button
+                }
+                onConfirm(selectedFeed, qty, notes.trim())
+            }) {
+                Text("Log & Deduct")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

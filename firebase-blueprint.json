@@ -216,12 +216,37 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Role-based farm operator profile (Admin, Cattle Handler, Inventory Manager, Auditor).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name for this farm role profile." },
+        "role": { "type": "string", "enum": ["ADMIN", "CATTLE_HANDLER", "INVENTORY_MANAGER", "AUDITOR"] },
+        "pinCode": { "type": "string", "description": "Optional 4-digit PIN or empty string." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "name",
+        "role",
+        "pinCode",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profile, farm settings, and alert preferences."
+    },
+    "/users/{userId}/staffProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Role-based farm operator profiles under the owner account."
     },
     "/users/{userId}/cattle/{cattleId}": {
       "schema": { "$ref": "#/entities/Cattle" },
