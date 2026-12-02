@@ -28,12 +28,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Accept licenses and install Android 36.1 SDK
+      - name: Accept Android SDK licenses and install SDK 36.1
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           sudo chmod -R a+rwx "$SDK_DIR" || true
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          yes | sdkmanager --install "platform-tools" "build-tools;36.0.0" "platforms;android-36.1" || true
 
       - name: Restore debug keystore
         run: |
@@ -41,8 +41,8 @@ jobs:
             base64 --decode debug.keystore.base64 > debug.keystore
           fi
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
